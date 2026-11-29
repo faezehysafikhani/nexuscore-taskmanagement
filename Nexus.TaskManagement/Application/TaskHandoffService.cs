@@ -19,6 +19,9 @@ public sealed class TaskHandoffService(
     ITaskActivityService activity,
     ITaskManagementUnitOfWork unitOfWork,
     ICurrentUserContext currentUser,
+    ITaskRepository people,
+    NexusCore.Application.Identity.Interfaces.IUserReachScope reachScope,
+    NexusCore.Application.Identity.Interfaces.IWorkAssignmentScope assignmentScope,
     NexusCore.Application.Identity.Interfaces.ITaskPosts? taskPosts = null) : ITaskHandoffService
 {
     public async Task<Result> HandoffAsync(Guid taskId, HandoffTaskRequest request, CancellationToken cancellationToken)
@@ -33,6 +36,22 @@ public sealed class TaskHandoffService(
         if (!(access.CanManage(task) || task.IsResponsible(me)))
             return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را تحویل دهد."));
         if (task.Status == TaskItemStatus.Completed) return Result.Failure(Error.Validation("فعالیت تمام‌شده را نمی‌توان تحویل داد."));
+
+        // The same rules as giving a task to someone in the ordinary way: an active person of the organization,
+        // of the user's own company where that is enforced, and - where the product limits it - only at the user's
+        // own level or below in the hierarchy. A hand-off must not be a way round them.
+        if (request.ToUserId is { } target && !task.IsResponsible(target))
+        {
+            if (!await people.ActiveUserExistsAsync(tenantId, target, cancellationToken))
+                return Result.Failure(Error.Validation("گیرنده‌ی تحویل کاربر فعال این سازمان نیست."));
+            var reach = await reachScope.GetReachAsync(tenantId, me, cancellationToken);
+            if (reach is not null && !reach.Contains(target))
+                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد شرکت خودتان تحویل دهید."));
+            if (await assignmentScope.GetLimitAsync(tenantId, me, cancellationToken) is { } limit && limit.BlockedUserIds.Contains(target))
+                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد هم‌سطح یا پایین‌تر از خودتان در سازمان تحویل دهید."));
+        }
+        if (request.ToGroupId is { } team && !await people.UserGroupExistsAsync(tenantId, team, cancellationToken))
+            return Result.Failure(Error.Validation("تیم گیرنده پیدا نشد."));
 
         if (request.ToUserId is { } user) task.SetResponsibleUsers([user]);
         if (request.ToGroupId is { } group) task.SetAssignedGroup(group);
