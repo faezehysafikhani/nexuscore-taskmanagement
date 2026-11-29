@@ -23,6 +23,7 @@ public static class DependencyInjection
     {
         services.TryAddSingleton<ISchedulingDayPolicy, AllowAllSchedulingDays>();
         services.AddScoped<ITaskService, TaskService>();
+        services.AddScoped<ITaskHandoffService, TaskHandoffService>();
         services.AddScoped<IRepetitiveTaskService, RepetitiveTaskService>();
         services.AddScoped<ITagService, TagService>();
         services.AddScoped<ITaskFileService, TaskFileService>();

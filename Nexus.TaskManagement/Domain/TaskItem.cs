@@ -143,6 +143,8 @@ public sealed class TaskItem : AuditableEntity<Guid>
         }
     }
 
+    public void SetAssignedGroup(Guid? userGroupId) => AssignedUserGroupId = userGroupId;
+
     public bool IsResponsible(Guid userId) => ResponsibleUserIds.Contains(userId);
 
     /// <summary>

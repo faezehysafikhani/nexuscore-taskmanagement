@@ -288,6 +288,15 @@ public static class TaskManagementEndpoints
             .RequireRateLimiting(NexusRateLimitPolicies.Write)
             .RequireAuthorization(TaskManagementPermissions.ManageTags);
 
+        var handoff = app.MapGroup("/api/task-management/tasks")
+            .WithTags("Tasks")
+            .RequireAuthorization()
+            .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
+            .AddEndpointFilter<RequestValidationFilter>();
+        handoff.MapPost("/{id:guid}/handoff", async (Guid id, HandoffTaskRequest r, ITaskHandoffService s, CancellationToken ct) => (await s.HandoffAsync(id, r, ct)).ToApiResult())
+            .WithSummary("Hand a task to another person and/or team with a note")
+            .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Edit);
+
         return app;
     }
 
