@@ -132,7 +132,7 @@ public sealed class TaskSplitTests(SqlServerFixture fixture)
                 .ChangeStatusAsync(other.Id, new ChangeTaskStatusRequest(status), default))).IsSuccess);
             var refused = await SplitAsync(other.Id, TwoParts());
             Assert.True(refused.IsFailure);
-            Assert.Equal("validation", refused.Error.Code);
+            Assert.Equal("validation.error", refused.Error.Code);
         }
     }
 
