@@ -30,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<IWaterfallSettingsService, WaterfallSettingsService>();
         services.AddScoped<Nexus.ProjectManagement.Core.Application.IProjectSubmissionCheck, ScheduleWeightsSubmissionCheck>();
         services.AddScoped<Nexus.ProjectManagement.Core.Application.IProjectProgressSource, WaterfallProjectProgressSource>();
+        services.AddScoped<Nexus.ProjectManagement.Core.Application.ITaskCenterCountSource, WaterfallTaskCenterCountSource>();
         services.AddScoped<IActivityProgressSubmissionService, ActivityProgressSubmissionService>();
         services.AddScoped<IScheduleBaselineService, ScheduleBaselineService>();
         services.AddScoped<IProgressCurveService, ProgressCurveService>();

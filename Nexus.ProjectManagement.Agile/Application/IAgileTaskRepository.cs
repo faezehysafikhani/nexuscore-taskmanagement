@@ -13,6 +13,10 @@ public interface IAgileTaskRepository
     /// <summary>Several tasks by id; ids that do not exist are simply absent from the result.</summary>
     Task<IReadOnlyList<AgileTask>> ListByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>The tasks a user is responsible for, across projects. A repository written before this existed reports it as unsupported.</summary>
+    Task<IReadOnlyList<AgileTask>> ListAssignedAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This task repository cannot list a user's tasks.");
+
     Task AddAsync(AgileTask task, CancellationToken cancellationToken);
     Task RemoveAsync(AgileTask task, CancellationToken cancellationToken);
 }

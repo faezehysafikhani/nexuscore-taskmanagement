@@ -6,6 +6,7 @@ using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.Core.Permissions;
 using NexusCore.Application.Common;
 using NexusCore.SharedKernel.Interfaces;
+using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Core.Endpoints;
 
@@ -94,6 +95,28 @@ public static class ProjectEndpoints
         group.MapPost("/{id:guid}/approval/sync", async (Guid id, IProjectService service, CancellationToken cancellationToken) =>
                 (await service.SyncApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(ProjectPermissions.View);
+
+        // The number on the task centre's menu item: the signed-in user's new or overdue work items with nothing waiting for approval,
+        // summed over the installed modules (one small call on page load instead of reading every project's plan in the browser).
+        app.MapGet("/api/project-management/task-center/count", async (
+                ICurrentUserContext currentUser, IEnumerable<ITaskCenterCountSource> sources, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null || currentUser.UserId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                var today = DateOnly.FromDateTime(DateTime.Now);
+                var count = 0;
+                foreach (var source in sources)
+                {
+                    count += await source.CountAsync(currentUser.TenantId.Value, currentUser.UserId.Value, today, cancellationToken);
+                }
+
+                return Result.Success(new TaskCenterCountDto(count)).ToApiResult();
+            })
+            .WithTags("Projects")
+            .RequireAuthorization();
 
         return app;
     }

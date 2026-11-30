@@ -48,6 +48,36 @@ public static class PortfolioEndpoints
                 return (await service.GetVisibleProjectsAsync(query, includeArchived ?? false, cancellationToken)).ToApiResult();
             });
 
+        // The portfolio page in one call, with only the fields it uses (instead of every project in full plus each register).
+        group.MapGet("/overview", async (
+                ICurrentUserContext currentUser, IAuthorizationService authorizationService, HttpContext httpContext,
+                IPortfolioService service, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null || currentUser.UserId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                var viewAllAuthorization = await authorizationService.AuthorizeAsync(httpContext.User, PortfolioPermissions.ViewAll);
+                var query = new PortfolioQuery(currentUser.TenantId.Value, currentUser.UserId.Value, viewAllAuthorization.Succeeded, null, null);
+                return (await service.GetOverviewAsync(query, cancellationToken)).ToApiResult();
+            });
+
+        // The number on the portfolio's menu item, asked for on its own when a page loads.
+        group.MapGet("/counts", async (
+                ICurrentUserContext currentUser, IAuthorizationService authorizationService, HttpContext httpContext,
+                IPortfolioService service, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null || currentUser.UserId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                var viewAllAuthorization = await authorizationService.AuthorizeAsync(httpContext.User, PortfolioPermissions.ViewAll);
+                var query = new PortfolioQuery(currentUser.TenantId.Value, currentUser.UserId.Value, viewAllAuthorization.Succeeded, null, null);
+                return (await service.GetCountsAsync(query, DateOnly.FromDateTime(DateTime.Now), cancellationToken)).ToApiResult();
+            });
+
         return app;
     }
 }

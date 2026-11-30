@@ -91,6 +91,9 @@ public sealed class WorkflowInstanceRepository(WorkflowDbContext dbContext, Nexu
         }).ToList();
     }
 
+    public Task<int> CountInProgressAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        dbContext.WorkflowInstances.CountAsync(i => i.TenantId == tenantId && i.Status == WorkflowInstanceStatus.InProgress, cancellationToken);
+
     public async Task AddAsync(WorkflowInstance instance, CancellationToken cancellationToken)
     {
         await dbContext.WorkflowInstances.AddAsync(instance, cancellationToken);

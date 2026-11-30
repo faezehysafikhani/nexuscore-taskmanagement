@@ -93,3 +93,12 @@ public sealed class PendingApprovalVisibilityProvider(IWorkflowInstanceService? 
             new HashSet<Guid>());
     }
 }
+
+/// <summary>Which projects a user is a team member of, read from the Team module for modules that must not depend on it (Portfolio).</summary>
+public sealed class TeamProjectMembershipReader(ITeamRepository? teamRepository = null) : IProjectMembershipReader
+{
+    public async Task<IReadOnlySet<Guid>> ListProjectIdsForUserAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
+        teamRepository is null
+            ? new HashSet<Guid>()
+            : (await teamRepository.ListProjectIdsForUserAsync(tenantId, userId, cancellationToken)).ToHashSet();
+}

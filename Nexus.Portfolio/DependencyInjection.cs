@@ -13,6 +13,7 @@ public static class DependencyInjection
     public static IServiceCollection AddPortfolio(this IServiceCollection services)
     {
         services.AddScoped<IPortfolioService, PortfolioService>();
+        services.AddScoped<Nexus.ProjectManagement.Core.Application.ITaskCenterCountSource, ActionTaskCenterCountSource>();
         services.AddSingleton<IPermissionCatalog, PortfolioPermissionCatalog>();
 
         services.AddAuthorization(options =>

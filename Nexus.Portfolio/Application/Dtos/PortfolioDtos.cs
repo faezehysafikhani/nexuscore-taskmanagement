@@ -38,3 +38,27 @@ public sealed record PortfolioQuery(
     string? ApprovalStatus = null,
     string? Priority = null);
 
+
+/// <summary>One project row of the portfolio page: only what the page shows, filters, groups and decides its buttons by.
+/// <c>IsTeamMember</c> says whether the caller is on the project's team (the page lets team members edit).</summary>
+public sealed record PortfolioOverviewProject(
+    Guid Id, string Name, string Code,
+    Nexus.ProjectManagement.Core.Domain.ProjectType Type,
+    Nexus.ProjectManagement.Core.Domain.ProjectStatus Status,
+    NexusCore.Application.Approvals.ApprovalStatus ApprovalStatus,
+    DateOnly? StartDate, DateOnly? EndDate,
+    Guid? OrganizationUnitId, Guid? ManagerUserId, Guid? OwnerUserId,
+    bool IsTeamMember);
+
+/// <summary>One action row of the portfolio page: only what the page shows, filters and groups by.</summary>
+public sealed record PortfolioOverviewAction(
+    Guid Id, string Title,
+    Nexus.Actions.Domain.ActionStatus Status,
+    DateOnly? StartDate, DateOnly? EndDate,
+    Guid OrganizationUnitId, Guid? ResponsibleUserId);
+
+/// <summary>Everything the portfolio page needs, in one answer: the projects (archived ones left out) and actions the caller may see.</summary>
+public sealed record PortfolioOverviewDto(IReadOnlyList<PortfolioOverviewProject> Projects, IReadOnlyList<PortfolioOverviewAction> Actions);
+
+/// <summary>The number on the portfolio's menu item: approved projects the caller may see that are past their end date and not completed.</summary>
+public sealed record PortfolioCountsDto(int OverdueProjects);

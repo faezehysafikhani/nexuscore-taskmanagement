@@ -9,6 +9,11 @@ public interface IWorkflowInstanceService
     Task<Result<IReadOnlyList<WorkflowInstanceDto>>> ListPendingForApproverAsync(Guid tenantId, Guid approverUserId, CancellationToken cancellationToken);
     Task<Result<WorkflowInstanceDto>> GetAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>The number on the approval centre's menu item: what is waiting for this user (their own and, today, of whoever they stand in for);
+    /// with <paramref name="countAll"/> (someone who may decide for anyone) every approval of the tenant still in progress.</summary>
+    Task<Result<ApprovalCountDto>> CountPendingAsync(Guid tenantId, Guid approverUserId, bool countAll, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This approval service cannot count.");
+
     /// <summary>Every approval started for the given subjects of one kind, newest first, each with its decisions and (while in progress) its current approver.</summary>
     Task<Result<IReadOnlyList<WorkflowInstanceDto>>> ListForSubjectsAsync(Guid tenantId, ListInstancesForSubjectsRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
