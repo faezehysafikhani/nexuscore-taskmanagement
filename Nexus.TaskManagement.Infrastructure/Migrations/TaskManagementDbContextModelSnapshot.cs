@@ -574,6 +574,12 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
                     b.Property<int>("Priority")
                         .HasColumnType("int");
 
+                    b.Property<DateTimeOffset?>("SplitAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("SplitFromTaskId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -592,6 +598,9 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
                     b.HasIndex("AssignedUserId");
 
                     b.HasIndex("OwnerUserId");
+
+                    b.HasIndex("SplitFromTaskId")
+                        .HasFilter("[SplitFromTaskId] IS NOT NULL");
 
                     b.HasIndex("TenantId", "AssignedUserGroupId");
 
@@ -645,8 +654,14 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Address")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("AvatarUrl")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateOnly?>("BirthDate")
+                        .HasColumnType("date");
 
                     b.Property<string>("ColorPalette")
                         .HasColumnType("nvarchar(max)");
@@ -666,6 +681,9 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<string>("FatherName")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("FirstName")
                         .HasColumnType("nvarchar(max)");
 
@@ -681,6 +699,9 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
                     b.Property<string>("LastName")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("MaxConcurrentSessions")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("ModifiedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -692,6 +713,9 @@ namespace Nexus.TaskManagement.Infrastructure.Migrations
 
                     b.Property<string>("PhoneNumber")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("SmsOnEveryNewSignIn")
+                        .HasColumnType("bit");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");

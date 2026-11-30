@@ -361,6 +361,11 @@ public sealed class TagService(
                 return Result.Failure(Error.NotFound("Task not found."));
             }
 
+            if (TaskSplitLock.Check(task) is { } splitLock)
+            {
+                return Result.Failure(splitLock);
+            }
+
             return access.CanManage(task)
                 ? Result.Success()
                 : Result.Failure(TaskService.NotTaskOwner());
@@ -618,6 +623,11 @@ public sealed class TaskFileService(
                 return Result.Failure(Error.NotFound("Task not found."));
             }
 
+            if (TaskSplitLock.Check(parent) is { } parentLock)
+            {
+                return Result.Failure(parentLock);
+            }
+
             return access.CanManage(parent)
                 ? Result.Success()
                 : Result.Failure(TaskService.NotTaskOwner());
@@ -798,6 +808,11 @@ public sealed class TaskCommentService(
             return Result.Failure<TaskCommentDto>(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskCommentDto>(splitLock);
+        }
+
         // Someone only standing in for a vacant post of the task writes as its stand-in (جانشین).
         var me = currentUser.UserId.Value;
         var acting = task.OwnerUserId != me && !task.IsResponsible(me)
@@ -840,6 +855,11 @@ public sealed class TaskCommentService(
         if (task is null || !CanUseConversation(task))
             return Result.Failure<TaskCommentDto>(Error.NotFound("Comment not found."));
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskCommentDto>(splitLock);
+        }
+
         if (comment.UserId != currentUser.UserId.Value)
         {
             return Result.Failure<TaskCommentDto>(Error.Forbidden("You can only edit your own comments."));
@@ -868,6 +888,11 @@ public sealed class TaskCommentService(
         var task = await taskRepository.GetByIdAsync(currentUser.TenantId.Value, comment.TaskId, cancellationToken);
         if (task is null || !CanUseConversation(task))
             return Result.Failure(Error.NotFound("Comment not found."));
+
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure(splitLock);
+        }
 
         if (comment.UserId != currentUser.UserId.Value)
         {

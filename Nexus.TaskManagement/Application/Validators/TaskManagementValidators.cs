@@ -292,3 +292,20 @@ public sealed class UploadFileRequestValidator : AbstractValidator<UploadFileReq
             .WithMessage($"Files must be between 1 and {TaskFileAsset.MaxFileSizeBytes} bytes.");
     }
 }
+
+public sealed class SplitTaskRequestValidator : AbstractValidator<SplitTaskRequest>
+{
+    public SplitTaskRequestValidator()
+    {
+        RuleFor(x => x.Parts).NotNull().Must(p => p is { Count: >= 2 and <= TaskSplitService.MaxParts })
+            .WithMessage($"A task is split into 2 to {TaskSplitService.MaxParts} parts.");
+        RuleForEach(x => x.Parts).ChildRules(part =>
+        {
+            part.RuleFor(p => p.Title).NotEmpty().MaximumLength(200);
+            part.RuleFor(p => p.Description).MaximumLength(4000);
+            part.RuleFor(p => p.Priority).IsInEnum().When(p => p.Priority is not null);
+            part.RuleFor(p => p.FileLinkIds).Must(ids => ids is null || ids.Count <= 50);
+        });
+        RuleFor(x => x.Note).MaximumLength(2000);
+    }
+}

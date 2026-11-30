@@ -51,6 +51,46 @@ public sealed class TaskManagementDbContext(
     private bool AccessReachLimited => access?.ReachUserIds is not null;
     private List<Guid> AccessReach => access?.ReachUserIds?.ToList() ?? [];
 
+    // What may still change on a split task: its status (it follows its parts) and the bookkeeping columns that are written
+    // without anybody working on the task. Everything else is refused - the services refuse it with a message first; this
+    // is the net under any path that forgot to.
+    private static readonly HashSet<string> SplitTaskOpenColumns =
+    [
+        nameof(TaskItem.Status), nameof(TaskItem.ActualCompletionDateUtc),
+        nameof(TaskItem.DueSoonNotifiedFor), nameof(TaskItem.OverdueNotifiedFor),
+        nameof(TaskItem.ModifiedAtUtc), nameof(TaskItem.ModifiedByUserId),
+    ];
+
+    private void RefuseChangesToSplitTasks()
+    {
+        foreach (var entry in ChangeTracker.Entries<TaskItem>())
+        {
+            if (entry.State is not (EntityState.Modified or EntityState.Deleted) || entry.OriginalValues[nameof(TaskItem.SplitAtUtc)] is null)
+            {
+                continue;
+            }
+
+            var changesTheTask = entry.State == EntityState.Deleted
+                || entry.Properties.Any(p => p.IsModified && !SplitTaskOpenColumns.Contains(p.Metadata.Name));
+            if (changesTheTask)
+            {
+                throw new InvalidOperationException("A split task cannot be changed or deleted; its parts carry on the work.");
+            }
+        }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        RefuseChangesToSplitTasks();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        RefuseChangesToSplitTasks();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TaskManagementDbContext).Assembly);

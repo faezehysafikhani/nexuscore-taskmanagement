@@ -82,6 +82,22 @@ public sealed class TaskItem : AuditableEntity<Guid>
 
     public void SetParentTask(Guid? parentTaskId) => ParentTaskId = parentTaskId;
 
+    /// <summary>
+    /// When this task was split into several tasks (null: it was not). A split task stays as the record of what was
+    /// asked, but nobody works on it any more - its parts do - so everything that changes it is refused; its status
+    /// follows its parts (see <see cref="SplitFromTaskId"/>).
+    /// </summary>
+    public DateTimeOffset? SplitAtUtc { get; private set; }
+
+    /// <summary>The task this one is a part of, when it was made by splitting another (null for every other task).</summary>
+    public Guid? SplitFromTaskId { get; private set; }
+
+    public bool IsSplit => SplitAtUtc is not null;
+
+    public void MarkSplit(DateTimeOffset nowUtc) => SplitAtUtc = nowUtc;
+
+    public void SetSplitSource(Guid taskId) => SplitFromTaskId = taskId;
+
     public Guid? OwnerUserId { get; private set; }
     public User? OwnerUser { get; private set; }
 

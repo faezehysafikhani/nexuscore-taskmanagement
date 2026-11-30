@@ -37,6 +37,17 @@ public static class TaskManagementSchema
         END
         """;
 
+    /// <summary>A task split into several: when it was split, and on each part the task it came from.</summary>
+    public const string AddTaskSplitSql = """
+        IF OBJECT_ID(N'[task_management].[Tasks]') IS NOT NULL
+        BEGIN
+            IF COL_LENGTH(N'task_management.Tasks', N'SplitAtUtc') IS NULL ALTER TABLE [task_management].[Tasks] ADD [SplitAtUtc] datetimeoffset NULL;
+            IF COL_LENGTH(N'task_management.Tasks', N'SplitFromTaskId') IS NULL ALTER TABLE [task_management].[Tasks] ADD [SplitFromTaskId] uniqueidentifier NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Tasks_SplitFromTaskId' AND object_id = OBJECT_ID(N'[task_management].[Tasks]'))
+                EXEC(N'CREATE INDEX [IX_Tasks_SplitFromTaskId] ON [task_management].[Tasks] ([SplitFromTaskId]) WHERE [SplitFromTaskId] IS NOT NULL');
+        END
+        """;
+
     /// <summary>Tasks owned through a post, stand-ins for vacant posts (جانشین) and their comments.</summary>
     public const string AddPostOwnershipAndActingSql = """
         IF OBJECT_ID(N'[task_management].[Tasks]') IS NOT NULL AND COL_LENGTH(N'task_management.Tasks', N'OwnerHeldByPost') IS NULL
@@ -102,6 +113,7 @@ public sealed class TaskManagementSchemaPatcher(IServiceScopeFactory scopes, ILo
                 await db.Database.ExecuteSqlRawAsync(TaskManagementSchema.AddRemindersSql, cancellationToken);
                 await db.Database.ExecuteSqlRawAsync(TaskManagementSchema.AddPostOwnershipAndActingSql, cancellationToken);
                 await db.Database.ExecuteSqlRawAsync(TaskManagementSchema.AddSubTaskAssigneesAndStatusSql, cancellationToken);
+                await db.Database.ExecuteSqlRawAsync(TaskManagementSchema.AddTaskSplitSql, cancellationToken);
             }
         }
         catch (Exception ex)

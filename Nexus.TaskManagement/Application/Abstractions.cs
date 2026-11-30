@@ -24,6 +24,15 @@ public interface ITaskRepository
     /// <summary>No includes - for commands that only mutate scalar columns.</summary>
     Task<TaskItem?> GetForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The parts of these split tasks - one query for all of them, not one per task. Whoever is signed in: whoever may see
+    /// the split task sees what became of it.
+    /// </summary>
+    Task<IReadOnlyList<SplitPartRow>> ListSplitPartsAsync(Guid tenantId, IReadOnlyCollection<Guid> sourceIds, CancellationToken cancellationToken);
+
+    /// <summary>The split task, whoever is signed in, for the bookkeeping that follows its parts (no access check).</summary>
+    Task<TaskItem?> GetSplitSourceForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);
+
     Task<PagedResult<TaskItem>> ListAsync(ListTasksRequest request, CancellationToken cancellationToken);
 
     /// <summary>

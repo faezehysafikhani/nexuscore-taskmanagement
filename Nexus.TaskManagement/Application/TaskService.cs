@@ -21,7 +21,8 @@ public sealed class TaskService(
     ITaskPosts taskPosts,
     IUserReachScope reachScope,
     IRecurrenceCalculator calendar,
-    ISchedulingDayPolicy? schedulingDays = null) : ITaskService
+    ISchedulingDayPolicy? schedulingDays = null,
+    ITaskSplitProgress? splitProgress = null) : ITaskService, ITaskAssembler
 {
     /// <summary>
     /// Seeing a task (owner, assignee, collaborator, team) lets a user work on it; changing what
@@ -243,25 +244,40 @@ public sealed class TaskService(
 
     public async Task<Result<TaskDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken)
     {
+        var prepared = await PrepareCreateAsync(request, cancellationToken);
+        if (prepared.IsFailure)
+        {
+            return Result.Failure<TaskDto>(prepared.Error);
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await FinishCreateAsync(prepared.Value, cancellationToken);
+
+        var created = await repository.GetByIdAsync(prepared.Value.Task.TenantId, prepared.Value.Task.Id, cancellationToken);
+        return Result.Success(await ToDtoAsync(created!, cancellationToken));
+    }
+
+    private async Task<Result<PreparedTask>> PrepareCreateAsync(CreateTaskRequest request, CancellationToken cancellationToken)
+    {
         if (currentUser.TenantId is null)
         {
-            return Result.Failure<TaskDto>(Error.Unauthorized());
+            return Result.Failure<PreparedTask>(Error.Unauthorized());
         }
 
         var tenantId = currentUser.TenantId.Value;
 
         var schedulingDecision = (schedulingDays ?? new AllowAllSchedulingDays()).Check(request.DueDate);
         if (!schedulingDecision.IsAllowed)
-            return Result.Failure<TaskDto>(Error.Validation(schedulingDecision.Reason!));
+            return Result.Failure<PreparedTask>(Error.Validation(schedulingDecision.Reason!));
 
         if (request.IsProject && (request.SubTasks is null || request.SubTasks.Count == 0))
         {
-            return Result.Failure<TaskDto>(Error.Validation("A project must have at least one subtask."));
+            return Result.Failure<PreparedTask>(Error.Validation("A project must have at least one subtask."));
         }
 
         if (request.IsProject && request.Recurrence is not null)
         {
-            return Result.Failure<TaskDto>(Error.Validation("A task is either a project or recurring, not both."));
+            return Result.Failure<PreparedTask>(Error.Validation("A task is either a project or recurring, not both."));
         }
 
         // Given to posts: their holders are the people.
@@ -270,7 +286,7 @@ public sealed class TaskService(
             request.ResponsibleUserIds, request.AssignedUserId, request.AssigneeUserIds, cancellationToken);
         if (plan.IsFailure)
         {
-            return Result.Failure<TaskDto>(plan.Error);
+            return Result.Failure<PreparedTask>(plan.Error);
         }
 
         if (plan.Value is { } createPlan)
@@ -282,26 +298,26 @@ public sealed class TaskService(
             tenantId, null, request.AssignedUserGroupId, request.AssigneeUserIds, cancellationToken);
         if (referenceCheck.IsFailure)
         {
-            return Result.Failure<TaskDto>(referenceCheck.Error);
+            return Result.Failure<PreparedTask>(referenceCheck.Error);
         }
 
         var responsible = FinalResponsible(null, request.ResponsibleUserIds, request.AssignedUserId);
         if (responsible.Count == 0)
         {
-            return Result.Failure<TaskDto>(Error.Validation("Choose who is responsible for the task."));
+            return Result.Failure<PreparedTask>(Error.Validation("Choose who is responsible for the task."));
         }
 
         var peopleCheck = await ValidateNewPeopleAsync(tenantId, null, responsible, request.AssigneeUserIds, cancellationToken);
         if (peopleCheck.IsFailure)
         {
-            return Result.Failure<TaskDto>(peopleCheck.Error);
+            return Result.Failure<PreparedTask>(peopleCheck.Error);
         }
 
         var subTaskAssigneeIds = (request.SubTasks ?? []).SelectMany(s => s.AssigneeUserIds ?? []).Distinct().ToList();
         var subTaskPeopleCheck = await ValidateSubTaskAssigneesAsync(tenantId, subTaskAssigneeIds, cancellationToken);
         if (subTaskPeopleCheck.IsFailure)
         {
-            return Result.Failure<TaskDto>(subTaskPeopleCheck.Error);
+            return Result.Failure<PreparedTask>(subTaskPeopleCheck.Error);
         }
 
         var task = new TaskItem(
@@ -312,7 +328,7 @@ public sealed class TaskService(
         {
             if (await repository.GetByIdAsync(tenantId, parentTaskId, cancellationToken) is null)
             {
-                return Result.Failure<TaskDto>(Error.Validation("The parent task was not found."));
+                return Result.Failure<PreparedTask>(Error.Validation("The parent task was not found."));
             }
 
             task.SetParentTask(parentTaskId);
@@ -360,8 +376,15 @@ public sealed class TaskService(
             await ApplyTagsAsync(tenantId, task.Id, request.Tags, cancellationToken);
         }
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        if (plan.Value is { } createdPlan)
+        return Result.Success(new PreparedTask(task, plan.Value));
+    }
+
+    /// <summary>What a new task still needs once it is saved: its posts (where tasks are given to posts) and its first history line.</summary>
+    private async Task FinishCreateAsync(PreparedTask prepared, CancellationToken cancellationToken)
+    {
+        var task = prepared.Task;
+        var tenantId = task.TenantId;
+        if (prepared.Plan is { } createdPlan)
         {
             var ownerPost = currentUser.UserId is { } creator
                 && (await taskPosts.GetMainPostsAsync(tenantId, [creator], cancellationToken)).TryGetValue(creator, out var creatorPost)
@@ -371,10 +394,13 @@ public sealed class TaskService(
         }
 
         await activity.RecordAsync(task.Id, "Task created", task.Title, cancellationToken);
-
-        var created = await repository.GetByIdAsync(tenantId, task.Id, cancellationToken);
-        return Result.Success(await ToDtoAsync(created!, cancellationToken));
     }
+
+    Task<Result<PreparedTask>> ITaskAssembler.PrepareAsync(CreateTaskRequest request, CancellationToken cancellationToken) =>
+        PrepareCreateAsync(request, cancellationToken);
+
+    Task ITaskAssembler.FinishAsync(PreparedTask prepared, CancellationToken cancellationToken) =>
+        FinishCreateAsync(prepared, cancellationToken);
 
     public async Task<Result<TaskDto>> UpdateAsync(Guid id, UpdateTaskRequest request, CancellationToken cancellationToken)
     {
@@ -388,6 +414,11 @@ public sealed class TaskService(
         if (task is null)
         {
             return Result.Failure<TaskDto>(Error.NotFound("Task not found."));
+        }
+
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskDto>(splitLock);
         }
 
         if (!access.CanManage(task))
@@ -494,6 +525,11 @@ public sealed class TaskService(
             return Result.Failure(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure(splitLock);
+        }
+
         if (!access.CanManage(task))
         {
             return Result.Failure(NotTaskOwner());
@@ -505,6 +541,12 @@ public sealed class TaskService(
         repository.Remove(task);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await DeleteStoredFilesAsync(storedFiles, cancellationToken);
+        if (splitProgress is not null)
+        {
+            // A deleted part no longer holds its split task back.
+            await splitProgress.OnStatusChangedAsync(task, cancellationToken);
+        }
+
         await activity.RecordAsync(id, "Task deleted", task.Title, cancellationToken);
         if (people.Count > 0)
         {
@@ -536,6 +578,11 @@ public sealed class TaskService(
             return Result.Failure<TaskDto>(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskDto>(splitLock);
+        }
+
         if (!CanChangeStatus(task))
         {
             return Result.Failure<TaskDto>(
@@ -555,6 +602,11 @@ public sealed class TaskService(
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (splitProgress is not null)
+        {
+            await splitProgress.OnStatusChangedAsync(task, cancellationToken);
+        }
+
         // A past-due task's change is told in full by its own notification (TaskItemOverdueStatusChanged)
         // to its creator and those responsible; the short "Status changed" one would only repeat it
         // for them. Everybody else of the task still gets it.
@@ -580,6 +632,11 @@ public sealed class TaskService(
         if (task is null)
         {
             return Result.Failure<TaskDto>(Error.NotFound("Task not found."));
+        }
+
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskDto>(splitLock);
         }
 
         if (!access.CanManage(task))
@@ -612,6 +669,11 @@ public sealed class TaskService(
         if (task is null)
         {
             return Result.Failure<TaskDto>(Error.NotFound("Task not found."));
+        }
+
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskDto>(splitLock);
         }
 
         if (!access.CanManage(task))
@@ -694,6 +756,11 @@ public sealed class TaskService(
             return Result.Failure<TaskDto>(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<TaskDto>(splitLock);
+        }
+
         if (!access.CanManage(task))
         {
             return Result.Failure<TaskDto>(NotTaskOwner());
@@ -744,6 +811,11 @@ public sealed class TaskService(
             return Result.Failure<SubTaskDto>(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(task) is { } splitLock)
+        {
+            return Result.Failure<SubTaskDto>(splitLock);
+        }
+
         if (!access.CanManage(task))
         {
             return Result.Failure<SubTaskDto>(NotTaskOwner());
@@ -791,6 +863,11 @@ public sealed class TaskService(
             return Result.Failure<SubTaskDto>(Error.NotFound("Task not found."));
         }
 
+        if (TaskSplitLock.Check(parent) is { } splitLock)
+        {
+            return Result.Failure<SubTaskDto>(splitLock);
+        }
+
         if (!access.CanManage(parent))
         {
             return Result.Failure<SubTaskDto>(NotTaskOwner());
@@ -831,6 +908,11 @@ public sealed class TaskService(
         if (parent is null)
         {
             return Result.Failure<SubTaskDto>(Error.NotFound("Task not found."));
+        }
+
+        if (TaskSplitLock.Check(parent) is { } splitLock)
+        {
+            return Result.Failure<SubTaskDto>(splitLock);
         }
 
         if (!access.CanManage(parent))
@@ -895,6 +977,11 @@ public sealed class TaskService(
         if (parent is null)
         {
             return Result.Failure(Error.NotFound("Task not found."));
+        }
+
+        if (TaskSplitLock.Check(parent) is { } splitLock)
+        {
+            return Result.Failure(splitLock);
         }
 
         if (!access.CanManage(parent))
@@ -1059,7 +1146,7 @@ public sealed class TaskService(
             accessPosts is null ? null : accessUsers));
     }
 
-    private sealed record PostPlan(List<Guid> Responsible, List<Guid>? Access, List<Guid> ResponsibleUsers, List<Guid>? AccessUsers);
+    internal sealed record PostPlan(List<Guid> Responsible, List<Guid>? Access, List<Guid> ResponsibleUsers, List<Guid>? AccessUsers);
 
     /// <summary>The posts one may give tasks to (filled ones), and whether tasks are given to posts at all.</summary>
     public async Task<Result<AssignablePostsDto>> ListAssignablePostsAsync(CancellationToken cancellationToken)
@@ -1392,6 +1479,8 @@ public sealed class TaskService(
             ? await repository.CountCommentsAsync(tenantId, readable, cancellationToken)
             : new Dictionary<Guid, int>();
 
+        var splits = await LoadSplitInfoAsync(tasks, cancellationToken);
+
         TaskDto ToTaskDto(TaskItem task)
         {
             var hasPosts = postRolesByTask.TryGetValue(task.Id, out var postRoles);
@@ -1447,9 +1536,54 @@ public sealed class TaskService(
                     .Select(a => new TaskStandInDto(a.UserId, users[a.UserId].DisplayName, a.ActingNote))
                     .ToList(),
                 task.ParentTaskId,
-                commentCounts.TryGetValue(task.Id, out var commentCount) ? commentCount : 0);
+                commentCounts.TryGetValue(task.Id, out var commentCount) ? commentCount : 0,
+                splits.TryGetValue(task.Id, out var split) ? split : null);
         }
 
         return tasks.Select(ToTaskDto).ToList();
+    }
+
+    /// <summary>
+    /// The split side of those tasks that have one - the parts of a split task, the task a part came from - in two
+    /// queries for all of them together (and none when no task of the page is either, which is nearly always).
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, TaskSplitDto>> LoadSplitInfoAsync(IReadOnlyList<TaskItem> tasks, CancellationToken cancellationToken)
+    {
+        var split = tasks.Where(t => t.IsSplit).ToList();
+        var parts = tasks.Where(t => t.SplitFromTaskId is not null).ToList();
+        if (split.Count == 0 && parts.Count == 0)
+        {
+            return new Dictionary<Guid, TaskSplitDto>();
+        }
+
+        var tenantId = tasks[0].TenantId;
+        var rows = split.Count > 0
+            ? await repository.ListSplitPartsAsync(tenantId, split.Select(t => t.Id).ToList(), cancellationToken)
+            : [];
+        var sourceIds = parts.Select(t => t.SplitFromTaskId!.Value).Distinct().ToList();
+        var sources = sourceIds.Count > 0
+            ? (await repository.GetSummariesAsync(tenantId, sourceIds, cancellationToken)).ToDictionary(x => x.TaskId)
+            : new Dictionary<Guid, NexusCore.Application.Identity.Interfaces.TaskSummary>();
+        var people = await repository.GetUserSummariesAsync(rows.Select(r => r.ResponsibleUserId).OfType<Guid>().Distinct().ToList(), cancellationToken);
+
+        var result = new Dictionary<Guid, TaskSplitDto>();
+        foreach (var task in split)
+        {
+            var own = rows.Where(r => r.SourceId == task.Id).Select(r => new SplitPartDto(
+                r.Id, r.Title, r.Status, r.DueDate, r.ResponsibleUserId is { } id && people.TryGetValue(id, out var person) ? person : null)).ToList();
+            result[task.Id] = new TaskSplitDto(task.SplitAtUtc, null, own, own.Count(p => p.Status == TaskItemStatus.Completed));
+        }
+
+        foreach (var task in parts)
+        {
+            var source = task.SplitFromTaskId is { } from && sources.TryGetValue(from, out var summary)
+                ? new SplitSourceDto(summary.TaskId, summary.Title, Enum.TryParse<TaskItemStatus>(summary.Status, out var status) ? status : TaskItemStatus.Todo)
+                : null;
+            result[task.Id] = result.TryGetValue(task.Id, out var both)
+                ? both with { Source = source }
+                : new TaskSplitDto(null, source, [], 0);
+        }
+
+        return result;
     }
 }

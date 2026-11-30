@@ -1,0 +1,258 @@
+using Nexus.TaskManagement.Application.Dtos;
+using Nexus.TaskManagement.Domain;
+using NexusCore.Application.Files;
+using NexusCore.SharedKernel.Interfaces;
+using NexusCore.SharedKernel.Results;
+
+namespace Nexus.TaskManagement.Application;
+
+/// <summary>A part of a split task as one row (see <see cref="ITaskRepository.ListSplitPartsAsync"/>).</summary>
+public sealed record SplitPartRow(Guid Id, Guid SourceId, string Title, TaskItemStatus Status, DateOnly DueDate, Guid? ResponsibleUserId);
+
+/// <summary>A new task that is built and tracked but not saved yet: the caller saves, then finishes it.</summary>
+internal sealed record PreparedTask(TaskItem Task, TaskService.PostPlan? Plan);
+
+/// <summary>
+/// Creating a task in two steps, so that several can be saved together: <see cref="PrepareAsync"/> runs every
+/// rule of creating a task and tracks the new one without saving; once the caller has saved,
+/// <see cref="FinishAsync"/> does what follows a created task (its posts and first history line).
+/// </summary>
+internal interface ITaskAssembler
+{
+    Task<Result<PreparedTask>> PrepareAsync(CreateTaskRequest request, CancellationToken cancellationToken);
+    Task FinishAsync(PreparedTask prepared, CancellationToken cancellationToken);
+}
+
+public interface ITaskSplitService
+{
+    Task<Result<SplitTaskResultDto>> SplitAsync(Guid taskId, SplitTaskRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>A split task's status follows its parts: done when every part is, open again when one is reopened.</summary>
+public interface ITaskSplitProgress
+{
+    /// <summary>Call after a task's status was saved; does nothing unless the task is a part of a split one.</summary>
+    Task OnStatusChangedAsync(TaskItem task, CancellationToken cancellationToken);
+}
+
+/// <summary>What a split task refuses: everything that would change it. Its parts are where the work goes on.</summary>
+internal static class TaskSplitLock
+{
+    public const string Message = "این فعالیت به چند فعالیت تقسیم شده و دیگر قابل تغییر نیست؛ کار روی بخش‌های آن ادامه پیدا می‌کند.";
+
+    /// <summary>A failure when the task is split, otherwise null.</summary>
+    public static Error? Check(TaskItem task) => task.IsSplit ? Error.Conflict(Message) : null;
+}
+
+public sealed class TaskSplitProgress(
+    ITaskRepository repository,
+    ITaskManagementUnitOfWork unitOfWork,
+    ITaskActivityService activity) : ITaskSplitProgress
+{
+    public async Task OnStatusChangedAsync(TaskItem task, CancellationToken cancellationToken)
+    {
+        if (task.SplitFromTaskId is not { } sourceId)
+        {
+            return;
+        }
+
+        // The split task may be one this user cannot reach any more: this is bookkeeping, not their action.
+        var source = await repository.GetSplitSourceForUpdateAsync(task.TenantId, sourceId, cancellationToken);
+        if (source is null || !source.IsSplit)
+        {
+            return;
+        }
+
+        var parts = await repository.ListSplitPartsAsync(task.TenantId, [sourceId], cancellationToken);
+        if (parts.Count == 0)
+        {
+            return;
+        }
+
+        var open = parts.Count(part => part.Status != TaskItemStatus.Completed);
+        if (open == 0 && source.Status != TaskItemStatus.Completed)
+        {
+            source.ChangeStatus(TaskItemStatus.Completed, DateTimeOffset.UtcNow);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await activity.RecordAsync(sourceId, "Split completed", null, cancellationToken);
+        }
+        else if (open > 0 && source.Status == TaskItemStatus.Completed)
+        {
+            source.ChangeStatus(TaskItemStatus.InProgress, DateTimeOffset.UtcNow);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await activity.RecordAsync(sourceId, "Split reopened", task.Title, cancellationToken);
+        }
+    }
+}
+
+/// <summary>
+/// Splitting a task into several (تقسیم کار): each part becomes a task of its own - owned by the person splitting, who
+/// hands the work out - given to its own people (they may keep one) - the
+/// person splitting may keep one - and the task being split stays as the record of what was asked, but locked:
+/// nobody works on it any more, its status follows its parts. Every part is made by the ordinary rules of creating
+/// a task (so the same checks on people, days and posts hold), and the parts, the copied attachments and the mark on
+/// the split task are saved together.
+/// </summary>
+internal sealed class TaskSplitService(
+    ITaskRepository repository,
+    ITaskAssembler assembler,
+    ITaskCommentRepository comments,
+    ITaskFileRepository files,
+    IFileStorage fileStorage,
+    ITaskAccessScope access,
+    ITaskActivityService activity,
+    ITaskManagementUnitOfWork unitOfWork,
+    ICurrentUserContext currentUser) : ITaskSplitService
+{
+    public const int MaxParts = 20;
+
+    public async Task<Result<SplitTaskResultDto>> SplitAsync(Guid taskId, SplitTaskRequest request, CancellationToken cancellationToken)
+    {
+        if (currentUser.TenantId is not { } tenantId || currentUser.UserId is not { } me)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Unauthorized());
+        }
+
+        var parts = request.Parts ?? [];
+        if (parts.Count < 2)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Validation("برای تقسیم، دست‌کم دو بخش لازم است."));
+        }
+
+        if (parts.Count > MaxParts)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Validation($"یک فعالیت را حداکثر به {MaxParts} بخش می‌توان تقسیم کرد."));
+        }
+
+        var task = await repository.GetByIdAsync(tenantId, taskId, cancellationToken);
+        if (task is null)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.NotFound("فعالیت پیدا نشد."));
+        }
+
+        if (!(access.CanManage(task) || task.IsResponsible(me)))
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را تقسیم کند."));
+        }
+
+        if (TaskSplitLock.Check(task) is { } locked)
+        {
+            return Result.Failure<SplitTaskResultDto>(locked);
+        }
+
+        if (task.Status == TaskItemStatus.Completed)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Validation("فعالیت تمام‌شده را نمی‌توان تقسیم کرد."));
+        }
+
+        if (task.IsProject || task.IsRecurring)
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Validation("پروژه و فعالیت تکرارشونده را نمی‌توان تقسیم کرد."));
+        }
+
+        var note = request.Note?.Trim();
+        if (note is { Length: > 2000 })
+        {
+            return Result.Failure<SplitTaskResultDto>(Error.Validation("توضیح تقسیم بیش از حد طولانی است."));
+        }
+
+        var prepared = new List<PreparedTask>(parts.Count);
+        var copies = new List<(PreparedTask Part, TaskFileAsset Source)>();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            var label = $"بخش {i + 1}: ";
+            if (string.IsNullOrWhiteSpace(part.Title))
+            {
+                return Result.Failure<SplitTaskResultDto>(Error.Validation(label + "عنوان را بنویسید."));
+            }
+
+            var due = part.DueDate ?? task.DueDate;
+            var dueTime = part.DueDate is null || part.DueDate == task.DueDate ? part.DueTime ?? task.DueTime : part.DueTime;
+            if (due > task.DueDate || (due == task.DueDate && task.DueTime is { } limit && dueTime is { } wanted && wanted > limit))
+            {
+                return Result.Failure<SplitTaskResultDto>(Error.Validation(label + "موعد بخش نمی‌تواند از موعد فعالیت اصلی دیرتر باشد."));
+            }
+
+            var attachments = new List<TaskFileAsset>();
+            foreach (var linkId in (part.FileLinkIds ?? []).Distinct())
+            {
+                var link = task.Files.FirstOrDefault(f => f.Id == linkId);
+                if (link?.File is null)
+                {
+                    return Result.Failure<SplitTaskResultDto>(Error.Validation(label + "پیوست انتخاب‌شده در فعالیت اصلی پیدا نشد."));
+                }
+
+                attachments.Add(link.File);
+            }
+
+            var created = await assembler.PrepareAsync(
+                new CreateTaskRequest(
+                    Title: part.Title.Trim(), DueDate: due, Priority: part.Priority ?? task.Priority, Description: part.Description,
+                    AssignedUserGroupId: part.AssignedUserGroupId, DueTime: dueTime, ResponsibleUserIds: part.ResponsibleUserIds),
+                cancellationToken);
+            if (created.IsFailure)
+            {
+                return Result.Failure<SplitTaskResultDto>(Error.Validation(label + created.Error.Message));
+            }
+
+            var item = created.Value;
+            item.Task.SetSplitSource(task.Id);
+            prepared.Add(item);
+            copies.AddRange(attachments.Select(a => (Part: item, Source: a)));
+        }
+
+        task.MarkSplit(DateTimeOffset.UtcNow);
+        if (!string.IsNullOrEmpty(note))
+        {
+            await comments.AddAsync(new TaskComment(Guid.NewGuid(), tenantId, taskId, me, $"تقسیم کار: {note}"), cancellationToken);
+        }
+
+        // The attachments a part was given are copies of their own (deleting one never touches another task's file).
+        var storedKeys = new List<string>();
+        try
+        {
+            foreach (var (part, source) in copies)
+            {
+                await using var content = await fileStorage.OpenReadAsync(source.StoragePath, cancellationToken);
+                if (content is null)
+                {
+                    throw new InvalidOperationException($"The contents of '{source.OriginalFileName}' are missing from storage.");
+                }
+
+                var stored = await fileStorage.SaveAsync(source.OriginalFileName, source.ContentType, content, cancellationToken);
+                storedKeys.Add(stored.StorageKey);
+                var fileId = Guid.NewGuid();
+                var asset = new TaskFileAsset(fileId, tenantId, source.OriginalFileName, stored.StorageKey, source.ContentType, source.FileSizeBytes, stored.StorageKey, me);
+                await files.AddAsync(asset, TaskFile.ForTask(Guid.NewGuid(), fileId, part.Task.Id), cancellationToken);
+            }
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || storedKeys.Count > 0)
+        {
+            foreach (var key in storedKeys)
+            {
+                await fileStorage.DeleteAsync(key, CancellationToken.None);
+            }
+
+            if (ex is InvalidOperationException missing && missing.Message.Contains("missing from storage", StringComparison.Ordinal))
+            {
+                return Result.Failure<SplitTaskResultDto>(Error.Validation("یکی از پیوست‌های فعالیت اصلی در دسترس نیست و کپی نشد."));
+            }
+
+            throw;
+        }
+
+        foreach (var item in prepared)
+        {
+            await assembler.FinishAsync(item, cancellationToken);
+            await activity.RecordAsync(item.Task.Id, "Created from split", $"از فعالیت «{task.Title}»", cancellationToken);
+        }
+
+        var summary = $"به {prepared.Count} فعالیت: " + string.Join(" | ", prepared.Select(p => p.Task.Title));
+        await activity.RecordAsync(taskId, "Task split", note is { Length: > 0 } ? $"{summary} | {note}" : summary, cancellationToken);
+
+        return Result.Success(new SplitTaskResultDto(taskId, prepared.Select(p => p.Task.Id).ToList()));
+    }
+}

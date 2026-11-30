@@ -129,7 +129,9 @@ public sealed record TaskDto(
     Guid? ParentTaskId = null,
     // How many comments the task has - filled only for people who may read them (owner, responsible people,
     // stand-ins), so the board can show the count without loading the conversations.
-    int CommentCount = 0);
+    int CommentCount = 0,
+    // Only on a split task (its parts) and on a part (the task it came from); null on every other task.
+    TaskSplitDto? Split = null);
 
 /// <summary>A person as the lists show them: the id and the name.</summary>
 public sealed record BoardPersonDto(Guid Id, string DisplayName);
