@@ -125,6 +125,14 @@ internal sealed class TaskSplitService(
     public const int MaxParts = 20;
 
     /// <summary>
+    /// Who may split a task and approve its end: whoever made it (its owner - for a part of a split task, whoever split
+    /// it), without any permission; and its manager or a responsible person who holds Tasks.Split.
+    /// </summary>
+    private bool MayAct(TaskItem task, Guid me) =>
+        task.OwnerUserId == me
+        || (currentUser.HasPermission(Nexus.TaskManagement.Permissions.TaskManagementPermissions.Split) && (access.CanManage(task) || task.IsResponsible(me)));
+
+    /// <summary>
     /// The owner of the split task asked for all of it, so they see every part - whoever splits it and whoever each part
     /// goes to - without being made responsible: they are put on the part's access list. This is not giving the part to
     /// them, so the limits of giving work to people do not apply; where tasks go to posts, it is their main post that is
@@ -173,9 +181,9 @@ internal sealed class TaskSplitService(
             return Result.Failure<SplitTaskResultDto>(Error.NotFound("فعالیت پیدا نشد."));
         }
 
-        if (!(access.CanManage(task) || task.IsResponsible(me)))
+        if (!MayAct(task, me))
         {
-            return Result.Failure<SplitTaskResultDto>(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را تقسیم کند."));
+            return Result.Failure<SplitTaskResultDto>(Error.Forbidden("فقط سازنده‌ی فعالیت، یا مالک، مدیر و مسئولی که مجوز «تقسیم فعالیت» دارد، می‌تواند آن را تقسیم کند."));
         }
 
         if (TaskSplitLock.Check(task) is { } locked)
@@ -320,9 +328,9 @@ internal sealed class TaskSplitService(
             return Result.Failure(Error.Validation("این فعالیت تقسیم نشده است."));
         }
 
-        if (!(access.CanManage(task) || task.IsResponsible(me)))
+        if (!MayAct(task, me))
         {
-            return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند پایان آن را تأیید کند."));
+            return Result.Failure(Error.Forbidden("فقط سازنده‌ی فعالیت، یا مالک، مدیر و مسئولی که مجوز «تقسیم فعالیت» دارد، می‌تواند پایان آن را تأیید کند."));
         }
 
         if (task.Status == TaskItemStatus.Completed)
