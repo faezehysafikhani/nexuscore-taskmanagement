@@ -92,6 +92,29 @@ public sealed class MenuCountsTests
         public Task AddAsync(ActionStatusSubmission submission, CancellationToken ct) => Task.CompletedTask;
     }
 
+    private sealed class Saves : IProjectManagementUnitOfWork
+    {
+        public int Count { get; private set; }
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) { Count++; return Task.FromResult(1); }
+    }
+
+    private sealed class NoRequests : IApprovalRequester
+    {
+        public Task<ApprovalRequestOutcome> RequestApprovalAsync(ApprovalSubject subject, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    /// <summary>What Workflow says about each project's newest approval.</summary>
+    private sealed class Tracker(Dictionary<Guid, ApprovalRunState?> latest) : IApprovalTracker
+    {
+        public int Lookups { get; private set; }
+        public Task<ApprovalRunSnapshot?> GetLatestAsync(ApprovalSubject subject, CancellationToken ct)
+        {
+            Lookups++;
+            return Task.FromResult(latest.TryGetValue(subject.SubjectId, out var state) && state is { } s ? new ApprovalRunSnapshot(s, null, null) : null);
+        }
+        public Task<int> WithdrawAsync(ApprovalSubject subject, CancellationToken ct) => Task.FromResult(0);
+    }
+
     private sealed class FixedMembership(params Guid[] projectIds) : IProjectMembershipReader
     {
         public Task<IReadOnlySet<Guid>> ListProjectIdsForUserAsync(Guid tenantId, Guid userId, CancellationToken ct) =>
@@ -252,5 +275,54 @@ public sealed class MenuCountsTests
         Assert.Equal(3, everything.Value!.Projects.Count); // archived left out
         Assert.True(everything.Value.Projects.Single(p => p.Id == onTeam.Id).IsTeamMember);
         Assert.Equal(2, everything.Value.Actions.Count);
+    }
+
+    // ----------------------------------------------------------------- stale "pending" projects (the base's approval repair)
+
+    private static Project Pending(DateOnly end)
+    {
+        var project = NewProject(ProjectType.Waterfall, approved: false, manager: Me, end: end);
+        project.MarkPendingApproval();
+        return project;
+    }
+
+    [Fact]
+    public async Task PortfolioOverview_PutsRightAProjectLeftPendingAfterItsApprovalWasDecided_WithoutTouchingTheRest()
+    {
+        var decided = Pending(Today.AddDays(30));     // Workflow approved it, the project still says pending
+        var running = Pending(Today.AddDays(30));     // still being decided: stays pending
+        var lost = Pending(Today.AddDays(30));        // no approval at all: back to not sent
+        var approved = NewProject(ProjectType.Waterfall, approved: true, manager: Me);
+        var tracker = new Tracker(new() { [decided.Id] = ApprovalRunState.Approved, [running.Id] = ApprovalRunState.InProgress });
+        var projects = new FakeProjects(decided, running, lost, approved);
+        var saves = new Saves();
+        var service = new PortfolioService(projects, new FakeActions(),
+            projectService: new ProjectService(projects, saves, new NoRequests(), approvalTracker: tracker));
+
+        var result = await service.GetOverviewAsync(new PortfolioQuery(Tenant, Me, false, null, null), CancellationToken.None);
+
+        var rows = result.Value!.Projects.ToDictionary(p => p.Id);
+        Assert.Equal(ApprovalStatus.Approved, rows[decided.Id].ApprovalStatus);
+        Assert.Equal(ProjectStatus.Active, rows[decided.Id].Status);
+        Assert.Equal(ApprovalStatus.PendingApproval, rows[running.Id].ApprovalStatus);
+        Assert.Equal(ApprovalStatus.NotSubmitted, rows[lost.Id].ApprovalStatus);
+        Assert.Equal(ApprovalStatus.Approved, rows[approved.Id].ApprovalStatus);
+        Assert.Equal(3, tracker.Lookups); // only the pending ones are looked up
+        Assert.Equal(ApprovalStatus.Approved, decided.ApprovalStatus); // and the repair is stored, as on a single read
+        Assert.True(saves.Count >= 2);
+    }
+
+    [Fact]
+    public async Task PortfolioCount_CountsAnOverdueProjectWhoseApprovalWasDecidedButLeftPending()
+    {
+        var decidedLate = Pending(Today.AddDays(-1));
+        var tracker = new Tracker(new() { [decidedLate.Id] = ApprovalRunState.Approved });
+        var projects = new FakeProjects(decidedLate);
+        var service = new PortfolioService(projects, new FakeActions(),
+            projectService: new ProjectService(projects, new Saves(), new NoRequests(), approvalTracker: tracker));
+
+        var result = await service.GetCountsAsync(new PortfolioQuery(Tenant, Me, false, null, null), Today, CancellationToken.None);
+
+        Assert.Equal(1, result.Value!.OverdueProjects);
     }
 }

@@ -22,7 +22,8 @@ public sealed class PortfolioService(
     IActionItemRepository actionRepository,
     IEnumerable<IVisibilityProvider>? visibilityProviders = null,
     IVisibilityRules? visibilityRules = null,
-    IProjectMembershipReader? membershipReader = null) : IPortfolioService
+    IProjectMembershipReader? membershipReader = null,
+    IProjectService? projectService = null) : IPortfolioService
 {
     public async Task<Result<PortfolioResultDto>> GetPortfolioAsync(PortfolioQuery query, CancellationToken cancellationToken)
     {
@@ -99,14 +100,22 @@ public sealed class PortfolioService(
             ? (IReadOnlySet<Guid>)new HashSet<Guid>()
             : await membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
 
-        var projects = page.Items
+        var visible = page.Items
             .Where(project => project.Status != ProjectStatus.Archived)
             .Where(project => IsVisible(project, query, grant, rules))
             .OrderByDescending(project => project.CreatedAtUtc)
-            .Select(project => new PortfolioOverviewProject(
-                project.Id, project.Name, project.Code, project.Type, project.Status, project.ApprovalStatus,
-                project.StartDate, project.EndDate, project.OrganizationUnitId, project.ManagerUserId, project.OwnerUserId,
-                teamProjects.Contains(project.Id)))
+            .ToList();
+        var repaired = await RepairStalePendingAsync(visible, cancellationToken);
+
+        var projects = visible
+            .Select(project =>
+            {
+                var (approval, status) = repaired.TryGetValue(project.Id, out var fixedState) ? fixedState : (project.ApprovalStatus, project.Status);
+                return new PortfolioOverviewProject(
+                    project.Id, project.Name, project.Code, project.Type, status, approval,
+                    project.StartDate, project.EndDate, project.OrganizationUnitId, project.ManagerUserId, project.OwnerUserId,
+                    teamProjects.Contains(project.Id));
+            })
             .ToList();
 
         var actions = (await actionRepository.ListAsync(query.TenantId, projectId: null, cancellationToken))
@@ -125,13 +134,42 @@ public sealed class PortfolioService(
         var page = await projectRepository.ListAsync(
             new ListProjectsRequest(query.TenantId, PageNumber: 1, PageSize: 1000), cancellationToken);
 
-        var overdue = page.Items.Count(project =>
-            project.ApprovalStatus == ApprovalStatus.Approved
-            && project.Status is not (ProjectStatus.Completed or ProjectStatus.Archived)
-            && project.EndDate < today
-            && IsVisible(project, query, grant, rules));
+        var visible = page.Items.Where(project => IsVisible(project, query, grant, rules)).ToList();
+        var repaired = await RepairStalePendingAsync(visible, cancellationToken);
+
+        var overdue = visible.Count(project =>
+        {
+            var (approval, status) = repaired.TryGetValue(project.Id, out var fixedState) ? fixedState : (project.ApprovalStatus, project.Status);
+            return approval == ApprovalStatus.Approved
+                && status is not (ProjectStatus.Completed or ProjectStatus.Archived)
+                && project.EndDate < today;
+        });
 
         return Result.Success(new PortfolioCountsDto(overdue));
+    }
+
+    // A project left "pending" while its approval was already decided (or withdrawn) is put right on read, the same repair a single
+    // project gets when it is read (IProjectService.SyncApprovalAsync). Only the visible projects still pending are looked at, so a
+    // list with nothing pending costs nothing extra. Returns the repaired states by project id.
+    private async Task<Dictionary<Guid, (ApprovalStatus Approval, ProjectStatus Status)>> RepairStalePendingAsync(
+        IEnumerable<Project> projects, CancellationToken cancellationToken)
+    {
+        var repaired = new Dictionary<Guid, (ApprovalStatus, ProjectStatus)>();
+        if (projectService is null)
+        {
+            return repaired;
+        }
+
+        foreach (var project in projects.Where(p => p.ApprovalStatus == ApprovalStatus.PendingApproval))
+        {
+            var synced = await projectService.SyncApprovalAsync(project.Id, cancellationToken);
+            if (synced.IsSuccess && (synced.Value!.ApprovalStatus != project.ApprovalStatus || synced.Value.Status != project.Status))
+            {
+                repaired[project.Id] = (synced.Value.ApprovalStatus, synced.Value.Status);
+            }
+        }
+
+        return repaired;
     }
 
     // Besides what a user owns, manages or is responsible for, any installed visibility providers
