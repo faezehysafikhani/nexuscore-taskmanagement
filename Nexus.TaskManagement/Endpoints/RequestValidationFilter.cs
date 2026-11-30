@@ -42,6 +42,14 @@ public sealed class RequestValidationFilter : IEndpointFilter
             }
         }
 
-        return await next(context);
+        try
+        {
+            return await next(context);
+        }
+        catch (Application.TaskSplitLockedException)
+        {
+            // A path that did not check for itself: the split task is still not changed.
+            return Result.Failure(Error.Conflict(Application.TaskSplitLock.Message)).ToApiResult();
+        }
     }
 }

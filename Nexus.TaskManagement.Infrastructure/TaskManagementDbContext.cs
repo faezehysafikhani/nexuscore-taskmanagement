@@ -74,7 +74,7 @@ public sealed class TaskManagementDbContext(
                 || entry.Properties.Any(p => p.IsModified && !SplitTaskOpenColumns.Contains(p.Metadata.Name));
             if (changesTheTask)
             {
-                throw new InvalidOperationException("A split task cannot be changed or deleted; its parts carry on the work.");
+                throw new TaskSplitLockedException();
             }
         }
     }

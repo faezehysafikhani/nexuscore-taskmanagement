@@ -35,6 +35,9 @@ public interface ITaskSplitProgress
     Task OnStatusChangedAsync(TaskItem task, CancellationToken cancellationToken);
 }
 
+/// <summary>Saving would have changed or deleted a split task; the endpoints answer it with 409 (see RequestValidationFilter).</summary>
+public sealed class TaskSplitLockedException() : Exception("A split task cannot be changed or deleted; its parts carry on the work.");
+
 /// <summary>What a split task refuses: everything that would change it. Its parts are where the work goes on.</summary>
 internal static class TaskSplitLock
 {
