@@ -50,10 +50,13 @@ public sealed class TaskSplitTests(SqlServerFixture fixture)
         var parent = (await GetAsync(task.Id)).Value!;
         Assert.NotNull(parent.Split?.SplitAtUtc);
         Assert.Equal(2, parent.Split!.Parts.Count);
+        Assert.Equal(2, parent.Split.TotalParts);
         Assert.Equal(0, parent.Split.CompletedParts);
+        Assert.False(parent.Split.FromSplit);
 
         var part = (await GetAsync(split.Value.PartIds[0])).Value!;
         Assert.Equal(task.Id, part.Split?.Source?.Id);
+        Assert.True(part.Split!.FromSplit);
         Assert.Equal("Part A", part.Title);
         Assert.Equal("First half", part.Description);
         Assert.Equal(Due, part.DueDate);   // not given: the split task's own

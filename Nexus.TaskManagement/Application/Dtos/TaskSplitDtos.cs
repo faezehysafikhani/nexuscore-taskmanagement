@@ -31,9 +31,14 @@ public sealed record SplitSourceDto(Guid Id, string Title, TaskItemStatus Status
 /// <summary>
 /// The split side of a task: on a split task its parts and how many are done, on a part the task it came from.
 /// Filled only for those two kinds of task (most tasks have none, and cost nothing for it).
+/// Strictly by what the signed-in user may see: <see cref="Parts"/> are only the parts they may open (the others are
+/// only counted, in <see cref="TotalParts"/> and <see cref="CompletedParts"/>), and <see cref="Source"/> is the task
+/// a part came from only if they may open that one - <see cref="FromSplit"/> says it is a part either way.
 /// </summary>
 public sealed record TaskSplitDto(
     DateTimeOffset? SplitAtUtc,
     SplitSourceDto? Source,
     IReadOnlyList<SplitPartDto> Parts,
-    int CompletedParts);
+    int CompletedParts,
+    int TotalParts = 0,
+    bool FromSplit = false);

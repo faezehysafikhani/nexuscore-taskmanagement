@@ -53,13 +53,35 @@ public sealed class TaskRepository(TaskManagementDbContext db) : ITaskRepository
         db.Tasks.FirstOrDefaultAsync(t => t.TenantId == tenantId && t.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<SplitPartRow>> ListSplitPartsAsync(
+        Guid tenantId, IReadOnlyCollection<Guid> sourceIds, bool onlyVisible, CancellationToken cancellationToken)
+    {
+        var ids = sourceIds.ToList();
+        var tasks = onlyVisible ? db.Tasks.AsNoTracking() : db.Tasks.IgnoreQueryFilters().AsNoTracking();
+        return await tasks
+            .Where(t => t.TenantId == tenantId && t.SplitFromTaskId != null && ids.Contains(t.SplitFromTaskId.Value))
+            .OrderBy(t => t.CreatedAtUtc)
+            .Select(t => new SplitPartRow(t.Id, t.SplitFromTaskId!.Value, t.Title, t.Status, t.DueDate, t.AssignedUserId))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<SplitCount>> CountSplitPartsAsync(
         Guid tenantId, IReadOnlyCollection<Guid> sourceIds, CancellationToken cancellationToken)
     {
         var ids = sourceIds.ToList();
         return await db.Tasks.IgnoreQueryFilters().AsNoTracking()
             .Where(t => t.TenantId == tenantId && t.SplitFromTaskId != null && ids.Contains(t.SplitFromTaskId.Value))
-            .OrderBy(t => t.CreatedAtUtc)
-            .Select(t => new SplitPartRow(t.Id, t.SplitFromTaskId!.Value, t.Title, t.Status, t.DueDate, t.AssignedUserId))
+            .GroupBy(t => t.SplitFromTaskId!.Value)
+            .Select(g => new SplitCount(g.Key, g.Count(), g.Count(t => t.Status == Domain.TaskItemStatus.Completed)))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<SplitSourceRow>> ListVisibleSplitSourcesAsync(
+        Guid tenantId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken)
+    {
+        var ids = taskIds.ToList();
+        return await db.Tasks.AsNoTracking()
+            .Where(t => t.TenantId == tenantId && ids.Contains(t.Id))
+            .Select(t => new SplitSourceRow(t.Id, t.Title, t.Status))
             .ToListAsync(cancellationToken);
     }
 

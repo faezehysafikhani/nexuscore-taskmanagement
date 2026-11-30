@@ -14,6 +14,9 @@ public static class TaskManagementPermissions
     public const string UploadFiles = "Tasks.UploadFiles";
     public const string ManageNotes = "Notes.Manage";
     public const string Comment = "Tasks.Comment";
+
+    /// <summary>Splitting a task into several tasks, each given to its own people (تقسیم فعالیت).</summary>
+    public const string Split = "Tasks.Split";
     public const string ManageStatuses = "Tasks.ManageStatuses";
     public const string ManageTemplates = "Tasks.ManageTemplates";
     public const string LogTime = "Timesheets.Log";
@@ -42,6 +45,7 @@ public static class TaskManagementPermissions
         new(UploadFiles, "TaskManagement", "افزودن و حذف پیوست فعالیت‌ها"),
         new(ManageNotes, "TaskManagement", "مدیریت یادداشت‌های شخصی"),
         new(Comment, "TaskManagement", "ثبت دیدگاه روی فعالیت‌ها"),
+        new(Split, "TaskManagement", "تقسیم فعالیت به چند فعالیت"),
         new(ManageStatuses, "TaskManagement", "مدیریت وضعیت‌های سفارشی فعالیت"),
         new(ManageTemplates, "TaskManagement", "مدیریت قالب‌های وظیفه و پروژه"),
         new(LogTime, "TaskManagement", "ثبت ساعت کاری و ارسال برای تأیید"),

@@ -1741,8 +1741,10 @@ public sealed class TaskService(
     }
 
     /// <summary>
-    /// The split side of those tasks that have one - the parts of a split task, the task a part came from - in two
+    /// The split side of those tasks that have one - the parts of a split task, the task a part came from - in a few
     /// queries for all of them together (and none when no task of the page is either, which is nearly always).
+    /// Only what the signed-in user may see is named: the other parts and a split task they cannot open are not shown
+    /// (the other parts are only counted).
     /// </summary>
     private async Task<IReadOnlyDictionary<Guid, TaskSplitDto>> LoadSplitInfoAsync(IReadOnlyList<TaskItem> tasks, CancellationToken cancellationToken)
     {
@@ -1754,13 +1756,17 @@ public sealed class TaskService(
         }
 
         var tenantId = tasks[0].TenantId;
+        var splitIds = split.Select(t => t.Id).ToList();
         var rows = split.Count > 0
-            ? await repository.ListSplitPartsAsync(tenantId, split.Select(t => t.Id).ToList(), cancellationToken)
+            ? await repository.ListSplitPartsAsync(tenantId, splitIds, onlyVisible: true, cancellationToken)
             : [];
+        var counts = split.Count > 0
+            ? (await repository.CountSplitPartsAsync(tenantId, splitIds, cancellationToken)).ToDictionary(c => c.SourceId)
+            : new Dictionary<Guid, SplitCount>();
         var sourceIds = parts.Select(t => t.SplitFromTaskId!.Value).Distinct().ToList();
         var sources = sourceIds.Count > 0
-            ? (await repository.GetSummariesAsync(tenantId, sourceIds, cancellationToken)).ToDictionary(x => x.TaskId)
-            : new Dictionary<Guid, NexusCore.Application.Identity.Interfaces.TaskSummary>();
+            ? (await repository.ListVisibleSplitSourcesAsync(tenantId, sourceIds, cancellationToken)).ToDictionary(x => x.Id)
+            : new Dictionary<Guid, SplitSourceRow>();
         var people = await repository.GetUserSummariesAsync(rows.Select(r => r.ResponsibleUserId).OfType<Guid>().Distinct().ToList(), cancellationToken);
 
         var result = new Dictionary<Guid, TaskSplitDto>();
@@ -1768,17 +1774,18 @@ public sealed class TaskService(
         {
             var own = rows.Where(r => r.SourceId == task.Id).Select(r => new SplitPartDto(
                 r.Id, r.Title, r.Status, r.DueDate, r.ResponsibleUserId is { } id && people.TryGetValue(id, out var person) ? person : null)).ToList();
-            result[task.Id] = new TaskSplitDto(task.SplitAtUtc, null, own, own.Count(p => p.Status == TaskItemStatus.Completed));
+            var count = counts.TryGetValue(task.Id, out var c) ? c : new SplitCount(task.Id, own.Count, own.Count(p => p.Status == TaskItemStatus.Completed));
+            result[task.Id] = new TaskSplitDto(task.SplitAtUtc, null, own, count.Completed, count.Total);
         }
 
         foreach (var task in parts)
         {
-            var source = task.SplitFromTaskId is { } from && sources.TryGetValue(from, out var summary)
-                ? new SplitSourceDto(summary.TaskId, summary.Title, Enum.TryParse<TaskItemStatus>(summary.Status, out var status) ? status : TaskItemStatus.Todo)
+            var source = task.SplitFromTaskId is { } from && sources.TryGetValue(from, out var row)
+                ? new SplitSourceDto(row.Id, row.Title, row.Status)
                 : null;
             result[task.Id] = result.TryGetValue(task.Id, out var both)
-                ? both with { Source = source }
-                : new TaskSplitDto(null, source, [], 0);
+                ? both with { Source = source, FromSplit = true }
+                : new TaskSplitDto(null, source, [], 0, 0, FromSplit: true);
         }
 
         return result;
