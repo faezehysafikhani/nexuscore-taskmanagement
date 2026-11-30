@@ -33,6 +33,7 @@ public sealed class TaskHandoffService(
 
         var task = await taskRepository.GetByIdAsync(tenantId, taskId, cancellationToken);
         if (task is null) return Result.Failure(Error.NotFound("فعالیت پیدا نشد."));
+        if (TaskSplitLock.Check(task) is { } splitLock) return Result.Failure(splitLock);
         if (!(access.CanManage(task) || task.IsResponsible(me)))
             return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را تحویل دهد."));
         if (task.Status == TaskItemStatus.Completed) return Result.Failure(Error.Validation("فعالیت تمام‌شده را نمی‌توان تحویل داد."));

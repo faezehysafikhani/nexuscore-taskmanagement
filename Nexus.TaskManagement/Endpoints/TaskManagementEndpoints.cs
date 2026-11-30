@@ -790,6 +790,9 @@ public static class TaskManagementEndpoints
             handoff.MapPost("/{id:guid}/handoff", async (Guid id, HandoffTaskRequest r, ITaskHandoffService s, CancellationToken ct) => (await s.HandoffAsync(id, r, ct)).ToApiResult())
                 .WithSummary("Hand a task to another person and/or team with a note (CAT-110)")
                 .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Edit);
+            handoff.MapPost("/{id:guid}/split", async (Guid id, SplitTaskRequest r, ITaskSplitService s, CancellationToken ct) => (await s.SplitAsync(id, r, ct)).ToApiResult())
+                .WithSummary("Split a task into several tasks, each given to its own people; the task itself stays, locked, as their record")
+                .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Create);
         }
 
         return app;

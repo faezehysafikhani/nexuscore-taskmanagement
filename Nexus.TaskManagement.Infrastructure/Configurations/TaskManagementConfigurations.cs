@@ -71,6 +71,9 @@ internal sealed class TaskItemConfiguration : IEntityTypeConfiguration<TaskItem>
         builder.HasIndex(x => new { x.TenantId, x.ArchivedAtUtc });
         builder.HasIndex(x => new { x.TenantId, x.AssignedUserId });
         builder.HasIndex(x => new { x.TenantId, x.AssignedUserGroupId });
+
+        // The parts of a split task are found by the task they came from; most tasks are not parts of one.
+        builder.HasIndex(x => x.SplitFromTaskId).HasFilter("[SplitFromTaskId] IS NOT NULL");
     }
 }
 

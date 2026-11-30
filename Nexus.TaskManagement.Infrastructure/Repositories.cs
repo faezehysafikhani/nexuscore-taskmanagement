@@ -52,6 +52,20 @@ public sealed class TaskRepository(TaskManagementDbContext db) : ITaskRepository
     public Task<TaskItem?> GetForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken) =>
         db.Tasks.FirstOrDefaultAsync(t => t.TenantId == tenantId && t.Id == id, cancellationToken);
 
+    public async Task<IReadOnlyList<SplitPartRow>> ListSplitPartsAsync(
+        Guid tenantId, IReadOnlyCollection<Guid> sourceIds, CancellationToken cancellationToken)
+    {
+        var ids = sourceIds.ToList();
+        return await db.Tasks.IgnoreQueryFilters().AsNoTracking()
+            .Where(t => t.TenantId == tenantId && t.SplitFromTaskId != null && ids.Contains(t.SplitFromTaskId.Value))
+            .OrderBy(t => t.CreatedAtUtc)
+            .Select(t => new SplitPartRow(t.Id, t.SplitFromTaskId!.Value, t.Title, t.Status, t.DueDate, t.AssignedUserId))
+            .ToListAsync(cancellationToken);
+    }
+
+    public Task<TaskItem?> GetSplitSourceForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken) =>
+        db.Tasks.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.TenantId == tenantId && t.Id == id, cancellationToken);
+
     public async Task<IReadOnlyList<NexusCore.Application.Identity.Interfaces.TaskSummary>> GetSummariesAsync(
         Guid tenantId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken)
     {

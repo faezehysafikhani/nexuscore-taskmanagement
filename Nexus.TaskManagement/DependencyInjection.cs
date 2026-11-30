@@ -19,10 +19,24 @@ public static class DependencyInjection
     /// AddTaskManagementInfrastructure and MapTaskManagementEndpoints; dropping all three
     /// removes the module with nothing left behind.
     /// </summary>
+    /// <summary>
+    /// Splitting a task into several (and the progress that keeps the split task's status with its parts). Part of
+    /// AddTaskManagement; apart so that a test host that wires the services by hand can add it too.
+    /// </summary>
+    public static IServiceCollection AddTaskSplit(this IServiceCollection services)
+    {
+        services.AddScoped<ITaskAssembler>(sp => (TaskService)sp.GetRequiredService<ITaskService>());
+        services.AddScoped<ITaskSplitProgress, TaskSplitProgress>();
+        services.AddScoped<ITaskSplitService, TaskSplitService>();
+        services.AddScoped<IValidator<SplitTaskRequest>, SplitTaskRequestValidator>();
+        return services;
+    }
+
     public static IServiceCollection AddTaskManagement(this IServiceCollection services)
     {
         services.TryAddSingleton<ISchedulingDayPolicy, AllowAllSchedulingDays>();
         services.AddScoped<ITaskService, TaskService>();
+        services.AddTaskSplit();
         services.AddScoped<IRepetitiveTaskService, RepetitiveTaskService>();
         services.AddScoped<ITagService, TagService>();
         services.AddScoped<ITaskStatusService, TaskStatusService>();

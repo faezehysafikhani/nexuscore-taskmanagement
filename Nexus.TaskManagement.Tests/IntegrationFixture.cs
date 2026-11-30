@@ -139,6 +139,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         services.AddScoped<ITaskTemplateService, TaskTemplateService>();
         services.AddScoped<ITaskPlanningRepository, TaskPlanningRepository>();
         services.AddScoped<NexusCore.Application.Approvals.IApprovalRequester, NexusCore.Infrastructure.Approvals.NullApprovalRequester>();
+        services.AddTaskSplit();
         services.AddScoped<IRepetitiveTaskService, RepetitiveTaskService>();
         services.AddScoped<ITagService, TagService>();
         services.AddScoped<ITaskFileService, TaskFileService>();
