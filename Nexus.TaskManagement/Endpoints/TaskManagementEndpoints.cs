@@ -29,7 +29,6 @@ public static class TaskManagementEndpoints
         // Commercial features: mapped only where the host turns them on (Edition:Commercial or
         // Edition:Features:<Name>); a host without them answers 404 for these routes.
         if (On(app, CommercialFeature.CustomStatuses)) app.MapTaskStatusEndpoints();
-        if (On(app, CommercialFeature.TaskRequests)) app.MapTaskRequestEndpoints();
         app.MapTaskPlanningEndpoints();
         app.MapTaskExtrasEndpoints();
         if (On(app, CommercialFeature.Timesheets)) app.MapTimesheetEndpoints();
@@ -640,15 +639,6 @@ public static class TaskManagementEndpoints
         group.MapDelete("/entries/{id:guid}", async (Guid id, ITimesheetService s, CancellationToken ct) => (await s.DeleteAsync(id, ct)).ToApiResult())
             .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(Log);
 
-        group.MapGet("/timer", async (ITimesheetService s, CancellationToken ct) => (await s.GetTimerAsync(ct)).ToApiResult())
-            .WithSummary("The running timer, if any").RequireAuthorization(Log);
-        group.MapPost("/timer/start", async (StartTimerRequest r, ITimesheetService s, CancellationToken ct) => (await s.StartTimerAsync(r, ct)).ToApiResult())
-            .WithSummary("Start the timer on a task (a running one is stopped and logged first)")
-            .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(Log);
-        group.MapPost("/timer/stop", async (ITimesheetService s, CancellationToken ct) => (await s.StopTimerAsync(ct)).ToApiResult())
-            .WithSummary("Stop the timer: the elapsed time becomes a time entry")
-            .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(Log);
-
         group.MapPost("/submit", async (SubmitTimesheetRequest r, ITimesheetService s, CancellationToken ct) => (await s.SubmitWeekAsync(r, ct)).ToApiResult())
             .WithSummary("Send the week for approval (none set up: it is approved at once)")
             .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(Log);
@@ -740,53 +730,6 @@ public static class TaskManagementEndpoints
                 .WithSummary("Make a task or project from the template")
                 .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Create);
         }
-
-        return app;
-    }
-
-    private static IEndpointRouteBuilder MapTaskRequestEndpoints(this IEndpointRouteBuilder app)
-    {
-        var group = app.MapGroup("/api/task-management/requests")
-            .WithTags("Task requests")
-            .RequireAuthorization()
-            .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
-            .AddEndpointFilter<RequestValidationFilter>();
-
-        group.MapGet("/categories", async (ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.ListCategoriesAsync(cancellationToken)).ToApiResult())
-            .RequireAuthorization(TaskManagementPermissions.SubmitRequests);
-
-        group.MapPost("/categories", async (SaveRequestCategoryRequest request, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.CreateCategoryAsync(request, cancellationToken)).ToApiResult())
-            .RequireRateLimiting(NexusRateLimitPolicies.Write)
-            .RequireAuthorization(TaskManagementPermissions.ManageRequests);
-
-        group.MapPut("/categories/{id:guid}", async (Guid id, SaveRequestCategoryRequest request, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.UpdateCategoryAsync(id, request, cancellationToken)).ToApiResult())
-            .RequireRateLimiting(NexusRateLimitPolicies.Write)
-            .RequireAuthorization(TaskManagementPermissions.ManageRequests);
-
-        group.MapGet("/", async (bool? mine, TaskRequestStatus? status, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.ListAsync(mine ?? true, status, cancellationToken)).ToApiResult())
-            .WithSummary("mine=true (default): my requests. mine=false: every request (request handlers)")
-            .RequireAuthorization(TaskManagementPermissions.SubmitRequests);
-
-        group.MapPost("/", async (SubmitTaskRequestRequest request, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.SubmitAsync(request, cancellationToken)).ToApiResult())
-            .WithSummary("Submit a request; it is routed by its category and urgency")
-            .RequireRateLimiting(NexusRateLimitPolicies.Write)
-            .RequireAuthorization(TaskManagementPermissions.SubmitRequests);
-
-        group.MapPost("/{id:guid}/convert", async (Guid id, ConvertTaskRequestRequest request, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.ConvertAsync(id, request, cancellationToken)).ToApiResult())
-            .WithSummary("Turn the request into a task (the task keeps the request as its source)")
-            .RequireRateLimiting(NexusRateLimitPolicies.Write)
-            .RequireAuthorization(TaskManagementPermissions.HandleRequests);
-
-        group.MapPost("/{id:guid}/reject", async (Guid id, RejectTaskRequestRequest request, ITaskRequestService service, CancellationToken cancellationToken) =>
-                (await service.RejectAsync(id, request, cancellationToken)).ToApiResult())
-            .RequireRateLimiting(NexusRateLimitPolicies.Write)
-            .RequireAuthorization(TaskManagementPermissions.HandleRequests);
 
         return app;
     }

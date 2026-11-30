@@ -9,7 +9,7 @@ using NexusCore.SharedKernel.Results;
 namespace Nexus.TaskManagement.Application;
 
 /// <summary>
-/// Working hours (phase 6): entries and a timer on tasks, an estimate against the actual, a week sent for approval
+/// Working hours (phase 6): entries on tasks, an estimate against the actual, a week sent for approval
 /// through the approval backend (<see cref="IApprovalRequester"/>; none set up means the week is approved at once), and
 /// the workload of the people. Time is minutes; the week opens on Saturday.
 /// </summary>
@@ -199,108 +199,6 @@ public sealed class TimesheetService(
     }
 
     private static string? Clean(string? note) => string.IsNullOrWhiteSpace(note) ? null : note.Trim();
-
-    // --- timer ---
-
-    public async Task<Result<TimerDto?>> GetTimerAsync(CancellationToken cancellationToken)
-    {
-        if (currentUser.UserId is not { } userId)
-        {
-            return Result.Failure<TimerDto?>(Error.Unauthorized());
-        }
-
-        var timer = await repository.GetTimerAsync(userId, cancellationToken);
-        return Result.Success(timer is null ? null : await ToDtoAsync(timer, cancellationToken));
-    }
-
-    public async Task<Result<TimerDto>> StartTimerAsync(StartTimerRequest request, CancellationToken cancellationToken)
-    {
-        if (currentUser.TenantId is not { } tenantId || currentUser.UserId is not { } userId)
-        {
-            return Result.Failure<TimerDto>(Error.Unauthorized());
-        }
-
-        var task = await taskRepository.GetByIdAsync(tenantId, request.TaskId, cancellationToken);
-        if (task is null)
-        {
-            return Result.Failure<TimerDto>(Error.NotFound("Task not found."));
-        }
-
-        var closed = await CheckWeekOpenAsync(tenantId, userId, DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
-        if (closed is not null)
-        {
-            return Result.Failure<TimerDto>(closed);
-        }
-
-        // Starting another one stops the running one first, so no time is lost or counted twice.
-        var running = await repository.GetTimerAsync(userId, cancellationToken);
-        if (running is not null)
-        {
-            if (running.TaskId == task.Id)
-            {
-                return Result.Failure<TimerDto>(Error.Conflict("The timer is already running on this task."));
-            }
-
-            var stopped = await StopAsync(running, tenantId, userId, cancellationToken);
-            if (stopped.IsFailure)
-            {
-                return Result.Failure<TimerDto>(stopped.Error);
-            }
-        }
-
-        var timer = new RunningTimer(userId, tenantId, task.Id, DateTimeOffset.UtcNow);
-        await repository.AddTimerAsync(timer, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Result.Success(await ToDtoAsync(timer, cancellationToken));
-    }
-
-    public async Task<Result<TimeEntryDto>> StopTimerAsync(CancellationToken cancellationToken)
-    {
-        if (currentUser.TenantId is not { } tenantId || currentUser.UserId is not { } userId)
-        {
-            return Result.Failure<TimeEntryDto>(Error.Unauthorized());
-        }
-
-        var running = await repository.GetTimerAsync(userId, cancellationToken);
-        return running is null
-            ? Result.Failure<TimeEntryDto>(Error.NotFound("No timer is running."))
-            : await StopAsync(running, tenantId, userId, cancellationToken);
-    }
-
-    private async Task<Result<TimeEntryDto>> StopAsync(RunningTimer timer, Guid tenantId, Guid userId, CancellationToken cancellationToken)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var minutes = Math.Clamp((int)Math.Ceiling((now - timer.StartedAtUtc).TotalMinutes), 1, MaxMinutesPerDay);
-        var date = DateOnly.FromDateTime(timer.StartedAtUtc.UtcDateTime);
-
-        // A timer that was started before the week went to an approver cannot add to it either;
-        // the timer stays on, so the time is not lost.
-        var closed = await CheckWeekOpenAsync(tenantId, userId, date, cancellationToken);
-        if (closed is not null)
-        {
-            return Result.Failure<TimeEntryDto>(closed);
-        }
-
-        // A timer left running overnight cannot overfill the day: it is cut to what the day has left.
-        var left = MaxMinutesPerDay - await repository.SumMinutesOnDayAsync(tenantId, userId, date, null, cancellationToken);
-        repository.RemoveTimer(timer);
-        if (left <= 0)
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-            return Result.Failure<TimeEntryDto>(Error.Validation("That day is already full; the timer was discarded."));
-        }
-
-        var entry = new TimeEntry(Guid.NewGuid(), tenantId, timer.TaskId, userId, date, Math.Min(minutes, left), null, TimeEntrySource.Timer);
-        await repository.AddEntryAsync(entry, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Result.Success((await ToDtosAsync([entry], cancellationToken))[0]);
-    }
-
-    private async Task<TimerDto> ToDtoAsync(RunningTimer timer, CancellationToken cancellationToken)
-    {
-        var task = await taskRepository.GetByIdAsync(timer.TenantId, timer.TaskId, cancellationToken);
-        return new TimerDto(timer.TaskId, task?.Title, timer.StartedAtUtc, (int)(DateTimeOffset.UtcNow - timer.StartedAtUtc).TotalMinutes);
-    }
 
     // --- weeks ---
 

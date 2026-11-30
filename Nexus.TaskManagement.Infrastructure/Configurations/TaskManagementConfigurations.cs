@@ -233,35 +233,6 @@ internal sealed class TaskStatusDefinitionConfiguration : IEntityTypeConfigurati
     }
 }
 
-internal sealed class RequestCategoryConfiguration : IEntityTypeConfiguration<RequestCategory>
-{
-    public void Configure(EntityTypeBuilder<RequestCategory> builder)
-    {
-        builder.ToTable("RequestCategories", Schema.Name);
-        builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).ValueGeneratedNever();
-        builder.Property(x => x.Name).HasMaxLength(100).IsRequired();
-        builder.Property(x => x.NormalizedName).HasMaxLength(100).IsRequired();
-        builder.HasIndex(x => new { x.TenantId, x.NormalizedName }).IsUnique();
-    }
-}
-
-internal sealed class TaskRequestConfiguration : IEntityTypeConfiguration<TaskRequest>
-{
-    public void Configure(EntityTypeBuilder<TaskRequest> builder)
-    {
-        builder.ToTable("TaskRequests", Schema.Name);
-        builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).ValueGeneratedNever();
-        builder.Property(x => x.Title).HasMaxLength(200).IsRequired();
-        builder.Property(x => x.Description).HasMaxLength(4000);
-        builder.Property(x => x.DecisionNote).HasMaxLength(1000);
-        builder.HasIndex(x => new { x.TenantId, x.Status });
-        builder.HasIndex(x => new { x.TenantId, x.RequesterUserId });
-        builder.HasIndex(x => new { x.TenantId, x.RoutedToUserId });
-    }
-}
-
 internal sealed class TaskDependencyConfiguration : IEntityTypeConfiguration<TaskDependency>
 {
     public void Configure(EntityTypeBuilder<TaskDependency> builder)
@@ -333,16 +304,6 @@ internal sealed class TimesheetSubmissionConfiguration : IEntityTypeConfiguratio
         builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.DecisionComment).HasMaxLength(1000);
         builder.HasIndex(x => new { x.TenantId, x.UserId, x.WeekStart });
-    }
-}
-
-internal sealed class RunningTimerConfiguration : IEntityTypeConfiguration<RunningTimer>
-{
-    public void Configure(EntityTypeBuilder<RunningTimer> builder)
-    {
-        builder.ToTable("RunningTimers", Schema.Name);
-        builder.HasKey(x => x.UserId);
-        builder.Property(x => x.UserId).ValueGeneratedNever();
     }
 }
 

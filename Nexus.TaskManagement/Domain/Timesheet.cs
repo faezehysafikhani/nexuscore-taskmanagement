@@ -96,24 +96,3 @@ public sealed class TimesheetSubmission : AuditableEntity<Guid>
         DecisionComment = comment;
     }
 }
-
-/// <summary>The timer a person has running (at most one): stopping it makes a time entry.</summary>
-public sealed class RunningTimer
-{
-    private RunningTimer()
-    {
-    }
-
-    public RunningTimer(Guid userId, Guid tenantId, Guid taskId, DateTimeOffset startedAtUtc)
-    {
-        UserId = userId;
-        TenantId = tenantId;
-        TaskId = taskId;
-        StartedAtUtc = startedAtUtc;
-    }
-
-    public Guid UserId { get; private set; }
-    public Guid TenantId { get; private set; }
-    public Guid TaskId { get; private set; }
-    public DateTimeOffset StartedAtUtc { get; private set; }
-}

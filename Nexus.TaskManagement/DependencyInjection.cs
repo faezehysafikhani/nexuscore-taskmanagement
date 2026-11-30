@@ -30,7 +30,6 @@ public static class DependencyInjection
         services.AddScoped<ITaskHandoffService, TaskHandoffService>();
         services.AddScoped<ITaskBatchService, TaskBatchService>();
         services.AddScoped<ITaskReviewService, TaskReviewService>();
-        services.AddScoped<ITaskRequestService, TaskRequestService>();
         services.AddScoped<ITaskPlanningService, TaskPlanningService>();
         services.AddScoped<ITimesheetService, TimesheetService>();
         services.AddScoped<ITaskAutomation, TaskAutomationEngine>();
@@ -107,9 +106,6 @@ public static class DependencyInjection
         services.AddScoped<IValidator<BulkSubTasksRequest>, BulkSubTasksRequestValidator>();
         services.AddScoped<IValidator<SaveTaskTemplateRequest>, SaveTaskTemplateRequestValidator>();
         services.AddScoped<IValidator<SaveTaskAsTemplateRequest>, SaveTaskAsTemplateRequestValidator>();
-        services.AddScoped<IValidator<SaveRequestCategoryRequest>, SaveRequestCategoryRequestValidator>();
-        services.AddScoped<IValidator<SubmitTaskRequestRequest>, SubmitTaskRequestRequestValidator>();
-        services.AddScoped<IValidator<RejectTaskRequestRequest>, RejectTaskRequestRequestValidator>();
         services.AddScoped<IValidator<TaskFromMessageRequest>, TaskFromMessageRequestValidator>();
         services.AddScoped<IValidator<QuickCreateTaskRequest>, QuickCreateTaskRequestValidator>();
         services.AddScoped<IValidator<BulkTaskRequest>, BulkTaskRequestValidator>();

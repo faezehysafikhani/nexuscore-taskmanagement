@@ -27,7 +27,6 @@ public static class DependencyInjection
         services.AddScoped<ITagRepository, TagRepository>();
         services.AddScoped<ITaskStatusRepository, TaskStatusRepository>();
         services.AddScoped<ITaskExtrasRepository, TaskExtrasRepository>();
-        services.AddScoped<ITaskRequestRepository, TaskRequestRepository>();
         services.AddScoped<ITaskPlanningRepository, TaskPlanningRepository>();
         services.AddScoped<ITimesheetRepository, TimesheetRepository>();
         services.AddScoped<IAutomationRepository, AutomationRepository>();

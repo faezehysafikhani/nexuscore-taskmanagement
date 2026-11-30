@@ -10,7 +10,7 @@ using NexusCore.SharedKernel.Domain;
 
 namespace Nexus.CompositionTests;
 
-/// <summary>Working hours (phase 6): entries, timer, estimate against actual, weekly approval and workload.</summary>
+/// <summary>Working hours (phase 6): entries, estimate against actual, weekly approval and workload.</summary>
 public sealed class TimesheetTests(AccessControlTests.Host host) : IClassFixture<AccessControlTests.Host>
 {
     private const string Sheets = "/api/task-management/timesheets";
@@ -74,30 +74,6 @@ public sealed class TimesheetTests(AccessControlTests.Host host) : IClassFixture
         Assert.Equal(90, time.GetProperty("actualMinutes").GetInt32());
         Assert.Equal(2, time.GetProperty("entries").GetArrayLength());
         Assert.Equal(240, (await Json(await host.SendAsync(user, HttpMethod.Get, $"{Tasks}/{task}"))).GetProperty("estimatedMinutes").GetInt32());
-    }
-
-    [Fact]
-    public async Task TheTimer_MakesAnEntry_AndStartingAnotherStopsTheFirst()
-    {
-        var user = await host.UserAsync(host.TenantA, Permissions);
-        var first = await QuickAsync(user, "First");
-        var second = await QuickAsync(user, "Second");
-
-        var none = await host.SendAsync(user, HttpMethod.Get, $"{Sheets}/timer");
-        Assert.Equal(HttpStatusCode.OK, none.StatusCode);
-        Assert.Equal(string.Empty, await none.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/start", new { taskId = first })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/start", new { taskId = first })).StatusCode);
-
-        // Switching: the first is logged (at least a minute), the second runs.
-        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/start", new { taskId = second })).StatusCode);
-        Assert.Equal(second, (await Json(await host.SendAsync(user, HttpMethod.Get, $"{Sheets}/timer"))).GetProperty("taskId").GetGuid());
-        Assert.Equal(1, (await Json(await host.SendAsync(user, HttpMethod.Get, $"{Tasks}/{first}/time"))).GetProperty("actualMinutes").GetInt32());
-
-        var stopped = await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/stop");
-        Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
-        Assert.Equal("Timer", (await Json(stopped)).GetProperty("source").GetString());
-        Assert.Equal(HttpStatusCode.NotFound, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/stop")).StatusCode);
     }
 
     [Fact]
@@ -171,7 +147,7 @@ public sealed class TimesheetTests(AccessControlTests.Host host) : IClassFixture
     }
 
     [Fact]
-    public async Task AWeekInReview_TakesNoNewTime_AndATimerCannotAddToItEither()
+    public async Task AWeekInReview_TakesNoNewTime()
     {
         var user = await host.UserAsync(host.TenantA, Permissions);
         var task = await QuickAsync(user);
@@ -180,10 +156,6 @@ public sealed class TimesheetTests(AccessControlTests.Host host) : IClassFixture
 
         // The total of the week was sent as it was; more time would change what is being approved.
         Assert.Equal(HttpStatusCode.Conflict, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/entries", new { taskId = task, date = Today, minutes = 15 })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await host.SendAsync(user, HttpMethod.Post, $"{Sheets}/timer/start", new { taskId = task })).StatusCode);
-
-        // An empty answer: the timer never started.
-        Assert.Equal(string.Empty, await (await host.SendAsync(user, HttpMethod.Get, $"{Sheets}/timer")).Content.ReadAsStringAsync());
     }
 
     [Fact]

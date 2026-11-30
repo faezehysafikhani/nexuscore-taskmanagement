@@ -24,7 +24,6 @@ public static class CommercialFeature
     // Task management
     public const string CustomStatuses = "CustomStatuses";
     public const string TaskReview = "TaskReview";
-    public const string TaskRequests = "TaskRequests";
     public const string Timesheets = "Timesheets";
     public const string TaskTemplates = "TaskTemplates";
     public const string TaskImport = "TaskImport";
@@ -45,7 +44,7 @@ public static class CommercialFeature
     public static readonly IReadOnlyList<string> All =
     [
         Sso, Mfa, PasswordPolicy, ServiceAccounts, GuestAccounts, LdapSync, MoreSmsProviders, LongerSessions, Offboarding,
-        CustomStatuses, TaskReview, TaskRequests, Timesheets, TaskTemplates, TaskImport, TaskPlanning, BulkActions, WorkTypes, Handoff, Archive,
+        CustomStatuses, TaskReview, Timesheets, TaskTemplates, TaskImport, TaskPlanning, BulkActions, WorkTypes, Handoff, Archive,
         Automation, Sla, Webhooks, Membership, ReportSubscriptions, Retention,
     ];
 }

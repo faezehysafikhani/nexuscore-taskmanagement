@@ -236,9 +236,6 @@ public interface ITimesheetRepository
     Task<IReadOnlyList<TimesheetSubmission>> GetPendingSubmissionsAsync(Guid tenantId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
     Task AddSubmissionAsync(TimesheetSubmission submission, CancellationToken cancellationToken);
 
-    Task<RunningTimer?> GetTimerAsync(Guid userId, CancellationToken cancellationToken);
-    Task AddTimerAsync(RunningTimer timer, CancellationToken cancellationToken);
-    void RemoveTimer(RunningTimer timer);
 
     /// <summary>Per person: minutes logged in the range, open assigned tasks, and the estimate still left on them.</summary>
     Task<IReadOnlyList<(Guid UserId, int Logged, int OpenTasks, int RemainingEstimated)>> WorkloadAsync(Guid tenantId, DateOnly from, DateOnly to, CancellationToken cancellationToken);
@@ -253,9 +250,6 @@ public interface ITimesheetService
     Task<Result<TimeEntryDto>> UpdateAsync(Guid id, UpdateTimeEntryRequest request, CancellationToken cancellationToken);
     Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken);
 
-    Task<Result<TimerDto?>> GetTimerAsync(CancellationToken cancellationToken);
-    Task<Result<TimerDto>> StartTimerAsync(StartTimerRequest request, CancellationToken cancellationToken);
-    Task<Result<TimeEntryDto>> StopTimerAsync(CancellationToken cancellationToken);
 
     Task<Result<TimesheetWeekDto>> GetWeekAsync(DateOnly anyDayOfWeek, Guid? userId, CancellationToken cancellationToken);
     Task<Result<TimesheetWeekDto>> SubmitWeekAsync(SubmitTimesheetRequest request, CancellationToken cancellationToken);
@@ -323,34 +317,6 @@ public interface ITaskTemplateService
     Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken);
     Task<Result<TaskTemplateDto>> SaveFromTaskAsync(Guid taskId, SaveTaskAsTemplateRequest request, CancellationToken cancellationToken);
     Task<Result<TaskDto>> InstantiateAsync(Guid id, InstantiateTemplateRequest request, CancellationToken cancellationToken);
-}
-
-public interface ITaskRequestRepository
-{
-    Task<RequestCategory?> GetCategoryAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);
-    Task<RequestCategory?> GetCategoryByNameAsync(Guid tenantId, string name, CancellationToken cancellationToken);
-    Task<IReadOnlyList<RequestCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken cancellationToken);
-    Task AddCategoryAsync(RequestCategory category, CancellationToken cancellationToken);
-
-    Task<TaskRequest?> GetAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);
-
-    /// <summary>mine: only the caller's own. Otherwise everything of the tenant (the caller is a handler).</summary>
-    Task<IReadOnlyList<TaskRequest>> ListAsync(Guid tenantId, Guid? requesterUserId, TaskRequestStatus? status, CancellationToken cancellationToken);
-    Task AddAsync(TaskRequest request, CancellationToken cancellationToken);
-}
-
-public interface ITaskRequestService
-{
-    Task<Result<IReadOnlyList<RequestCategoryDto>>> ListCategoriesAsync(CancellationToken cancellationToken);
-    Task<Result<RequestCategoryDto>> CreateCategoryAsync(SaveRequestCategoryRequest request, CancellationToken cancellationToken);
-    Task<Result<RequestCategoryDto>> UpdateCategoryAsync(Guid id, SaveRequestCategoryRequest request, CancellationToken cancellationToken);
-
-    Task<Result<TaskRequestDto>> SubmitAsync(SubmitTaskRequestRequest request, CancellationToken cancellationToken);
-
-    /// <summary>mine = true: the caller's own requests. Otherwise the handler's inbox (needs Requests.Handle).</summary>
-    Task<Result<IReadOnlyList<TaskRequestDto>>> ListAsync(bool mine, TaskRequestStatus? status, CancellationToken cancellationToken);
-    Task<Result<TaskDto>> ConvertAsync(Guid id, ConvertTaskRequestRequest request, CancellationToken cancellationToken);
-    Task<Result<TaskRequestDto>> RejectAsync(Guid id, RejectTaskRequestRequest request, CancellationToken cancellationToken);
 }
 
 public interface ITaskImportService

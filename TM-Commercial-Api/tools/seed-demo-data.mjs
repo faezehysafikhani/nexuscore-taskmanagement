@@ -219,11 +219,11 @@ async function main() {
     await call(admin, 'PUT', `/api/identity/roles/${role.id}/permissions`, { permissionIds: permId(perms) });
     return role.id;
   };
-  const staffPerms = ['Tasks.View', 'Tasks.Create', 'Tasks.Edit', 'Tasks.Comment', 'Tasks.UploadFiles', 'Tasks.Assign', 'Timesheets.Log', 'Requests.Submit',
+  const staffPerms = ['Tasks.View', 'Tasks.Create', 'Tasks.Edit', 'Tasks.Comment', 'Tasks.UploadFiles', 'Tasks.Assign', 'Timesheets.Log',
     'Notes.Manage', 'Meetings.View', 'Meetings.Create', 'Workflow.View', 'groups.view_own', 'groups.manage_own', 'work_calendars.view', 'Membership.View'];
   const managerPerms = [...staffPerms, 'Tasks.Delete', 'Tasks.ManageTags', 'Tasks.ManageRecurring', 'Workflow.Approve', 'Workflow.Reject', 'Timesheets.ViewAll',
-    'Requests.Handle', 'Meetings.Edit', 'Meetings.Delete', 'Meetings.InviteHigher', 'users.view'];
-  const staffRole = await ensureRole('کارمند', 'کار روزمره: فعالیت، ساعت کار، درخواست، یادداشت و جلسه', staffPerms);
+    'Meetings.Edit', 'Meetings.Delete', 'Meetings.InviteHigher', 'users.view'];
+  const staffRole = await ensureRole('کارمند', 'کار روزمره: فعالیت، ساعت کار، یادداشت و جلسه', staffPerms);
   const managerRole = await ensureRole('مدیر واحد', 'به‌علاوهٔ تأیید، رسیدگی به درخواست‌ها و دیدن ساعت کار تیم', managerPerms);
   log('roles ready');
 

@@ -42,13 +42,10 @@ public sealed class TaskManagementDbContext(
     public DbSet<AutomationLogEntry> AutomationLog => Set<AutomationLogEntry>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
     public DbSet<TimesheetSubmission> TimesheetSubmissions => Set<TimesheetSubmission>();
-    public DbSet<RunningTimer> RunningTimers => Set<RunningTimer>();
     public DbSet<TaskDependency> TaskDependencies => Set<TaskDependency>();
     public DbSet<TaskCriterion> TaskCriteria => Set<TaskCriterion>();
     public DbSet<TaskWipSetting> TaskWipSettings => Set<TaskWipSetting>();
     public DbSet<TaskTemplate> TaskTemplates => Set<TaskTemplate>();
-    public DbSet<RequestCategory> RequestCategories => Set<RequestCategory>();
-    public DbSet<TaskRequest> TaskRequests => Set<TaskRequest>();
     public DbSet<TaskStatusDefinition> TaskStatuses => Set<TaskStatusDefinition>();
     public DbSet<TaskTag> TaskTags => Set<TaskTag>();
     public DbSet<WorkTypeDefinition> WorkTypes => Set<WorkTypeDefinition>();

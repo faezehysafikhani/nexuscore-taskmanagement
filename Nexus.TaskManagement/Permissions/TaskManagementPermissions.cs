@@ -22,9 +22,6 @@ public static class TaskManagementPermissions
     public const string ManageWebhooks = "Webhooks.Manage";
     public const string ManageMembership = "Membership.Manage";
     public const string ViewMembership = "Membership.View";
-    public const string SubmitRequests = "Requests.Submit";
-    public const string HandleRequests = "Requests.Handle";
-    public const string ManageRequests = "Requests.Manage";
 
     /// <summary>
     /// See and manage every task of the organization. Without it a user sees only the tasks they
@@ -53,9 +50,6 @@ public static class TaskManagementPermissions
         new(ManageWebhooks, "TaskManagement", "مدیریت وب‌هوک‌ها"),
         new(ManageMembership, "TaskManagement", "تعیین پلن، سقف کاربر و فضا و تاریخ اعتبار"),
         new(ViewMembership, "TaskManagement", "مشاهده پلن و گزارش مصرف"),
-        new(SubmitRequests, "TaskManagement", "ثبت درخواست"),
-        new(HandleRequests, "TaskManagement", "بررسی درخواست‌ها و تبدیل به فعالیت"),
-        new(ManageRequests, "TaskManagement", "مدیریت دسته‌بندی و ارجاع درخواست‌ها"),
         new(ManageAll, "TaskManagement", "مشاهده و مدیریت همه فعالیت‌های سازمان")
     ];
 }
