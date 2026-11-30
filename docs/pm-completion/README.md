@@ -1,6 +1,6 @@
 # تکمیل سامانه مدیریت پروژه (PM-PostBank) — تقسیم کار حسین و نیما
 
-برنچ مشترک در هر دو ریپازیتوری: **`pm-completation`**
+برنچ مشترک در هر دو ریپازیتوری: **`pm-completation-1405-09-09`**
 - بک‌اند: `nexuscore-taskmanagement` (هاست: `PM-PostBank-Api`)
 - فرانت: `POSTBANKPMUI`
 
@@ -78,8 +78,8 @@ git pull --rebase origin pm-completation
 ```
 - کامیت‌ها کوچک و موضوعی باشند و پیشوند ماژول داشته باشند: `Risk: ...`، `Waterfall: ...`.
 - قبل از push: `dotnet build NexusCore.sln` و `dotnet test` (بک‌اند)، `npm run build` و تست‌ها (فرانت).
-- **هرگز** روی `pm-completation` force-push یا rebase تاریخچه منتشرشده نکنید.
-- اگر کاری بیش از یک روز طول می‌کشد، روی برنچ شخصی کار کنید (`pm-completation-hossein` / `pm-completation-nima`) و روزانه در `pm-completation` merge کنید.
+- **هرگز** روی `pm-completation-1405-09-09` force-push یا rebase تاریخچه منتشرشده نکنید.
+- اگر کاری بیش از یک روز طول می‌کشد، روی برنچ شخصی کار کنید (`pm-completation-1405-09-09-hossein` / `pm-completation-1405-09-09-nima`) و روزانه در `pm-completation-1405-09-09` merge کنید.
 
 ## قراردادهای مشترک
 
