@@ -195,7 +195,10 @@ public sealed record TaskBoardItemDto(
     NexusCore.Application.Approvals.ApprovalStatus ReviewStatus = NexusCore.Application.Approvals.ApprovalStatus.NotSubmitted,
     string? BlockedReason = null,
     DateTimeOffset? SlaDueAtUtc = null,
-    DateTimeOffset? SlaBreachedAtUtc = null);
+    DateTimeOffset? SlaBreachedAtUtc = null,
+    // Set on a split task and on a part of one (their details are read with the task); null on every other task.
+    DateTimeOffset? SplitAtUtc = null,
+    Guid? SplitFromTaskId = null);
 
 /// <summary>
 /// A page of the board. AccessLists: the distinct access lists of its tasks (user ids); each task names one by its index.

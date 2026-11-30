@@ -248,7 +248,9 @@ public sealed class TaskService(
                 task.ReviewStatus,
                 task.BlockedReason,
                 task.SlaDueAtUtc,
-                task.SlaBreachedAtUtc);
+                task.SlaBreachedAtUtc,
+                task.SplitAtUtc,
+                task.SplitFromTaskId);
         }).ToList();
 
         return (items, accessLists);
