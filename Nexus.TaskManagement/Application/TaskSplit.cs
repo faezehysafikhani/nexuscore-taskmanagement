@@ -32,12 +32,21 @@ internal interface ITaskAssembler
 public interface ITaskSplitService
 {
     Task<Result<SplitTaskResultDto>> SplitAsync(Guid taskId, SplitTaskRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// When every part of a split task is done, those who may split it - its owner, a manager or a responsible person
+    /// holding Tasks.Split - approve, and only then the split task is finished.
+    /// </summary>
+    Task<Result> ApproveAsync(Guid taskId, CancellationToken cancellationToken);
 }
 
-/// <summary>A split task's status follows its parts: done when every part is, open again when one is reopened.</summary>
+/// <summary>
+/// A split task follows its parts: when every part is done it is not finished by itself - somebody who may split it
+/// approves first (<see cref="ITaskSplitService.ApproveAsync"/>) - and when a part is opened again after that, it is open again.
+/// </summary>
 public interface ITaskSplitProgress
 {
-    /// <summary>Call after a task's status was saved; does nothing unless the task is a part of a split one.</summary>
+    /// <summary>Call after a task's status was saved (or it was deleted); does nothing unless the task is a part of a split one.</summary>
     Task OnStatusChangedAsync(TaskItem task, CancellationToken cancellationToken);
 }
 
@@ -81,8 +90,7 @@ public sealed class TaskSplitProgress(
         var open = parts.Count(part => part.Status != TaskItemStatus.Completed);
         if (open == 0 && source.Status != TaskItemStatus.Completed)
         {
-            source.ChangeStatus(TaskItemStatus.Completed, DateTimeOffset.UtcNow);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            // Not finished by itself: those who may split it are told it waits for their approval.
             await activity.RecordAsync(sourceId, "Split completed", null, cancellationToken);
         }
         else if (open > 0 && source.Status == TaskItemStatus.Completed)
@@ -175,9 +183,9 @@ internal sealed class TaskSplitService(
             return Result.Failure<SplitTaskResultDto>(locked);
         }
 
-        if (task.Status == TaskItemStatus.Completed)
+        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused)
         {
-            return Result.Failure<SplitTaskResultDto>(Error.Validation("فعالیت تمام‌شده را نمی‌توان تقسیم کرد."));
+            return Result.Failure<SplitTaskResultDto>(Error.Validation("فعالیت متوقف یا خاتمه‌یافته را نمی‌توان تقسیم کرد."));
         }
 
         if (task.IsProject || task.IsRecurring)
@@ -238,7 +246,9 @@ internal sealed class TaskSplitService(
             copies.AddRange(attachments.Select(a => (Part: item, Source: a)));
         }
 
+        // From now on the work goes on in the parts: the split task is under way.
         task.MarkSplit(DateTimeOffset.UtcNow);
+        task.ChangeStatus(TaskItemStatus.InProgress, DateTimeOffset.UtcNow);
         if (!string.IsNullOrEmpty(note))
         {
             await comments.AddAsync(new TaskComment(Guid.NewGuid(), tenantId, taskId, me, $"تقسیم کار: {note}"), cancellationToken);
@@ -290,5 +300,45 @@ internal sealed class TaskSplitService(
         await activity.RecordAsync(taskId, "Task split", note is { Length: > 0 } ? $"{summary} | {note}" : summary, cancellationToken);
 
         return Result.Success(new SplitTaskResultDto(taskId, prepared.Select(p => p.Task.Id).ToList()));
+    }
+
+    public async Task<Result> ApproveAsync(Guid taskId, CancellationToken cancellationToken)
+    {
+        if (currentUser.TenantId is not { } tenantId || currentUser.UserId is not { } me)
+        {
+            return Result.Failure(Error.Unauthorized());
+        }
+
+        var task = await repository.GetByIdAsync(tenantId, taskId, cancellationToken);
+        if (task is null)
+        {
+            return Result.Failure(Error.NotFound("فعالیت پیدا نشد."));
+        }
+
+        if (!task.IsSplit)
+        {
+            return Result.Failure(Error.Validation("این فعالیت تقسیم نشده است."));
+        }
+
+        if (!(access.CanManage(task) || task.IsResponsible(me)))
+        {
+            return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند پایان آن را تأیید کند."));
+        }
+
+        if (task.Status == TaskItemStatus.Completed)
+        {
+            return Result.Failure(Error.Conflict("پایان این فعالیت قبلاً تأیید شده است."));
+        }
+
+        var parts = await repository.ListSplitPartsAsync(tenantId, [taskId], onlyVisible: false, cancellationToken);
+        if (parts.Count == 0 || parts.Any(p => p.Status != TaskItemStatus.Completed))
+        {
+            return Result.Failure(Error.Validation("تا همه‌ی بخش‌ها خاتمه نیافته‌اند، پایان فعالیت قابل تأیید نیست."));
+        }
+
+        task.ChangeStatus(TaskItemStatus.Completed, DateTimeOffset.UtcNow);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await activity.RecordAsync(taskId, "Split approved", null, cancellationToken);
+        return Result.Success();
     }
 }

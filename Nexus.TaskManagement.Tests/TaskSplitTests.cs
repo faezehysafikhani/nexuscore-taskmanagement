@@ -117,7 +117,27 @@ public sealed class TaskSplitTests(SqlServerFixture fixture)
     }
 
     [Fact]
-    public async Task TheSplitTask_FollowsItsParts_DoneWhenAllAre_OpenAgainWhenOneIsReopened()
+    public async Task SplittingPutsTheTaskUnderWay_AndAPausedOrFinishedTaskCannotBeSplit()
+    {
+        if (Skip) return;
+        var task = await NewTaskAsync();
+        Assert.Equal(TaskItemStatus.Todo, task.Status);
+        await SplitAsync(task.Id, TwoParts());
+        Assert.Equal(TaskItemStatus.InProgress, (await GetAsync(task.Id)).Value!.Status);
+
+        foreach (var status in new[] { TaskItemStatus.Paused, TaskItemStatus.Completed })
+        {
+            var other = await NewTaskAsync("Other " + status);
+            Assert.True((await fixture.ScopedAsync(sp => sp.GetRequiredService<ITaskService>()
+                .ChangeStatusAsync(other.Id, new ChangeTaskStatusRequest(status), default))).IsSuccess);
+            var refused = await SplitAsync(other.Id, TwoParts());
+            Assert.True(refused.IsFailure);
+            Assert.Equal("validation", refused.Error.Code);
+        }
+    }
+
+    [Fact]
+    public async Task WhenAllPartsAreDone_TheSplitTaskWaitsForApproval_AndOnlyThenIsFinished()
     {
         if (Skip) return;
         var task = await NewTaskAsync();
@@ -126,15 +146,26 @@ public sealed class TaskSplitTests(SqlServerFixture fixture)
         async Task SetAsync(Guid id, TaskItemStatus status) =>
             Assert.True((await fixture.ScopedAsync(sp => sp.GetRequiredService<ITaskService>()
                 .ChangeStatusAsync(id, new ChangeTaskStatusRequest(status), default))).IsSuccess);
+        Task<NexusCore.SharedKernel.Results.Result> ApproveAsync() =>
+            fixture.ScopedAsync(sp => sp.GetRequiredService<ITaskSplitService>().ApproveAsync(task.Id, default));
 
+        // Not approvable while a part is open.
         await SetAsync(parts[0], TaskItemStatus.Completed);
         var half = (await GetAsync(task.Id)).Value!;
-        Assert.NotEqual(TaskItemStatus.Completed, half.Status);
+        Assert.Equal(TaskItemStatus.InProgress, half.Status);
         Assert.Equal(1, half.Split!.CompletedParts);
+        Assert.True((await ApproveAsync()).IsFailure);
 
+        // All done: still not finished by itself.
         await SetAsync(parts[1], TaskItemStatus.Completed);
-        Assert.Equal(TaskItemStatus.Completed, (await GetAsync(task.Id)).Value!.Status);
+        Assert.Equal(TaskItemStatus.InProgress, (await GetAsync(task.Id)).Value!.Status);
 
+        // Approved: finished.
+        Assert.True((await ApproveAsync()).IsSuccess);
+        Assert.Equal(TaskItemStatus.Completed, (await GetAsync(task.Id)).Value!.Status);
+        Assert.Equal("conflict", (await ApproveAsync()).Error.Code);
+
+        // A part opened again after that opens the split task again.
         await SetAsync(parts[1], TaskItemStatus.InProgress);
         Assert.Equal(TaskItemStatus.InProgress, (await GetAsync(task.Id)).Value!.Status);
     }
