@@ -170,7 +170,10 @@ public sealed record TaskBoardItemDto(
     Guid? ParentTaskId,
     int CommentCount,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset? ModifiedAtUtc);
+    DateTimeOffset? ModifiedAtUtc,
+    // Set on a split task and on a part of one (their details are read with the task); null on every other task.
+    DateTimeOffset? SplitAtUtc = null,
+    Guid? SplitFromTaskId = null);
 
 /// <summary>
 /// A page of the board. AccessLists: the distinct access lists of its tasks (user ids); each task names one by its index.

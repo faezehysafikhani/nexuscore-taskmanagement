@@ -223,7 +223,9 @@ public sealed class TaskService(
                 task.ParentTaskId,
                 commentCounts.TryGetValue(task.Id, out var commentCount) ? commentCount : 0,
                 task.CreatedAtUtc,
-                task.ModifiedAtUtc);
+                task.ModifiedAtUtc,
+                task.SplitAtUtc,
+                task.SplitFromTaskId);
         }).ToList();
 
         return (items, accessLists);
