@@ -11,7 +11,7 @@ public interface ITaskHandoffService
     Task<Result> HandoffAsync(Guid taskId, HandoffTaskRequest request, CancellationToken cancellationToken);
 }
 
-/// <summary>Hand-off between teams (CAT-110): the task goes to another person and/or team, with a note that stays on it as a comment.</summary>
+/// <summary>Referral (ارجاع) between teams (CAT-110), the hand-off: the task goes to another person and/or team, with a note that stays on it as a comment.</summary>
 public sealed class TaskHandoffService(
     ITaskRepository taskRepository,
     ITaskCommentRepository comments,
@@ -27,16 +27,16 @@ public sealed class TaskHandoffService(
     public async Task<Result> HandoffAsync(Guid taskId, HandoffTaskRequest request, CancellationToken cancellationToken)
     {
         if (currentUser.TenantId is not { } tenantId || currentUser.UserId is not { } me) return Result.Failure(Error.Unauthorized());
-        if (request.ToUserId is null && request.ToGroupId is null) return Result.Failure(Error.Validation("گیرنده‌ی تحویل (فرد یا تیم) را مشخص کنید."));
-        if (string.IsNullOrWhiteSpace(request.Note)) return Result.Failure(Error.Validation("توضیح تحویل را بنویسید."));
-        if (request.Note.Length > 2000) return Result.Failure(Error.Validation("توضیح تحویل بیش از حد طولانی است."));
+        if (request.ToUserId is null && request.ToGroupId is null) return Result.Failure(Error.Validation("گیرنده‌ی ارجاع (فرد یا تیم) را مشخص کنید."));
+        if (string.IsNullOrWhiteSpace(request.Note)) return Result.Failure(Error.Validation("توضیح ارجاع را بنویسید."));
+        if (request.Note.Length > 2000) return Result.Failure(Error.Validation("توضیح ارجاع بیش از حد طولانی است."));
 
         var task = await taskRepository.GetByIdAsync(tenantId, taskId, cancellationToken);
         if (task is null) return Result.Failure(Error.NotFound("فعالیت پیدا نشد."));
         if (TaskSplitLock.Check(task) is { } splitLock) return Result.Failure(splitLock);
         if (!(access.CanManage(task) || task.IsResponsible(me)))
-            return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را تحویل دهد."));
-        if (task.Status == TaskItemStatus.Completed) return Result.Failure(Error.Validation("فعالیت تمام‌شده را نمی‌توان تحویل داد."));
+            return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را ارجاع دهد."));
+        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused) return Result.Failure(Error.Validation("فعالیت متوقف یا خاتمه‌یافته را نمی‌توان ارجاع داد."));
 
         // The same rules as giving a task to someone in the ordinary way: an active person of the organization,
         // of the user's own company where that is enforced, and - where the product limits it - only at the user's
@@ -44,12 +44,12 @@ public sealed class TaskHandoffService(
         if (request.ToUserId is { } target && !task.IsResponsible(target))
         {
             if (!await people.ActiveUserExistsAsync(tenantId, target, cancellationToken))
-                return Result.Failure(Error.Validation("گیرنده‌ی تحویل کاربر فعال این سازمان نیست."));
+                return Result.Failure(Error.Validation("گیرنده‌ی ارجاع کاربر فعال این سازمان نیست."));
             var reach = await reachScope.GetReachAsync(tenantId, me, cancellationToken);
             if (reach is not null && !reach.Contains(target))
-                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد شرکت خودتان تحویل دهید."));
+                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد شرکت خودتان ارجاع دهید."));
             if (await assignmentScope.GetLimitAsync(tenantId, me, cancellationToken) is { } limit && limit.BlockedUserIds.Contains(target))
-                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد هم‌سطح یا پایین‌تر از خودتان در سازمان تحویل دهید."));
+                return Result.Failure(Error.Forbidden("فقط می‌توانید به افراد هم‌سطح یا پایین‌تر از خودتان در سازمان ارجاع دهید."));
         }
         if (request.ToGroupId is { } team && !await people.UserGroupExistsAsync(tenantId, team, cancellationToken))
             return Result.Failure(Error.Validation("تیم گیرنده پیدا نشد."));
@@ -57,7 +57,7 @@ public sealed class TaskHandoffService(
         if (request.ToUserId is { } user) task.SetResponsibleUsers([user]);
         if (request.ToGroupId is { } group) task.SetAssignedGroup(group);
 
-        await comments.AddAsync(new TaskComment(Guid.NewGuid(), tenantId, taskId, me, $"تحویل کار: {request.Note.Trim()}"), cancellationToken);
+        await comments.AddAsync(new TaskComment(Guid.NewGuid(), tenantId, taskId, me, $"ارجاع کار: {request.Note.Trim()}"), cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         // Where tasks are given to posts, the responsible post follows the person: the new person's main post.
         if (request.ToUserId is { } to && taskPosts is { Enabled: true }
