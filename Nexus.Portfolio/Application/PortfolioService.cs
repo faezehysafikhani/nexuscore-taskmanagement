@@ -1,4 +1,6 @@
 using Nexus.Actions.Application;
+using Nexus.Actions.Domain;
+using NexusCore.Application.Approvals;
 using Nexus.Portfolio.Application.Dtos;
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Application.Dtos;
@@ -19,7 +21,8 @@ public sealed class PortfolioService(
     IProjectRepository projectRepository,
     IActionItemRepository actionRepository,
     IEnumerable<IVisibilityProvider>? visibilityProviders = null,
-    IVisibilityRules? visibilityRules = null) : IPortfolioService
+    IVisibilityRules? visibilityRules = null,
+    IProjectMembershipReader? membershipReader = null) : IPortfolioService
 {
     public async Task<Result<PortfolioResultDto>> GetPortfolioAsync(PortfolioQuery query, CancellationToken cancellationToken)
     {
@@ -54,13 +57,7 @@ public sealed class PortfolioService(
             .Where(action => query.InvolvedUserId is null || action.OwnerUserId == query.InvolvedUserId || action.ResponsibleUserId == query.InvolvedUserId)
             .Where(action => query.OrganizationUnitId is null || action.OrganizationUnitId == query.OrganizationUnitId)
             .Where(action => query.Status is null || action.Status.ToString() == query.Status)
-            .Where(action => query.ViewAll
-                || (rules.ViewByOwner && action.OwnerUserId == query.CurrentUserId)
-                || (rules.ViewByManagerOrResponsible && action.ResponsibleUserId == query.CurrentUserId)
-                || (visibilityRules is not null && rules.ViewByApprovers && action.ApproverUserIds.Contains(query.CurrentUserId)) // an action's own approvers see it once visibility rules are installed
-                || grant.ActionIds.Contains(action.Id)
-                || grant.OrganizationUnitIds.Contains(action.OrganizationUnitId)
-                || (action.ProjectId is { } projectId && grant.ProjectIds.Contains(projectId)))
+            .Where(action => IsActionVisible(action, query, grant, rules))
             .Select(action => new PortfolioActionItem(
                 action.Id, action.Title, action.Status.ToString(), action.OrganizationUnitId,
                 action.ResponsibleUserId, action.OwnerUserId, action.ApprovalStatus.ToString(),
@@ -90,6 +87,51 @@ public sealed class PortfolioService(
             .ToList();
 
         return Result.Success<IReadOnlyList<ProjectDto>>(projects);
+    }
+
+    public async Task<Result<PortfolioOverviewDto>> GetOverviewAsync(PortfolioQuery query, CancellationToken cancellationToken)
+    {
+        var grant = await GetGrantAsync(query, cancellationToken);
+        var rules = await GetRulesAsync(query, cancellationToken);
+        var page = await projectRepository.ListAsync(
+            new ListProjectsRequest(query.TenantId, PageNumber: 1, PageSize: 1000), cancellationToken);
+        var teamProjects = membershipReader is null
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : await membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
+
+        var projects = page.Items
+            .Where(project => project.Status != ProjectStatus.Archived)
+            .Where(project => IsVisible(project, query, grant, rules))
+            .OrderByDescending(project => project.CreatedAtUtc)
+            .Select(project => new PortfolioOverviewProject(
+                project.Id, project.Name, project.Code, project.Type, project.Status, project.ApprovalStatus,
+                project.StartDate, project.EndDate, project.OrganizationUnitId, project.ManagerUserId, project.OwnerUserId,
+                teamProjects.Contains(project.Id)))
+            .ToList();
+
+        var actions = (await actionRepository.ListAsync(query.TenantId, projectId: null, cancellationToken))
+            .Where(action => IsActionVisible(action, query, grant, rules))
+            .Select(action => new PortfolioOverviewAction(
+                action.Id, action.Title, action.Status, action.StartDate, action.EndDate, action.OrganizationUnitId, action.ResponsibleUserId))
+            .ToList();
+
+        return Result.Success(new PortfolioOverviewDto(projects, actions));
+    }
+
+    public async Task<Result<PortfolioCountsDto>> GetCountsAsync(PortfolioQuery query, DateOnly today, CancellationToken cancellationToken)
+    {
+        var grant = await GetGrantAsync(query, cancellationToken);
+        var rules = await GetRulesAsync(query, cancellationToken);
+        var page = await projectRepository.ListAsync(
+            new ListProjectsRequest(query.TenantId, PageNumber: 1, PageSize: 1000), cancellationToken);
+
+        var overdue = page.Items.Count(project =>
+            project.ApprovalStatus == ApprovalStatus.Approved
+            && project.Status is not (ProjectStatus.Completed or ProjectStatus.Archived)
+            && project.EndDate < today
+            && IsVisible(project, query, grant, rules));
+
+        return Result.Success(new PortfolioCountsDto(overdue));
     }
 
     // Besides what a user owns, manages or is responsible for, any installed visibility providers
@@ -128,6 +170,15 @@ public sealed class PortfolioService(
         project.StartDate, project.EndDate, project.Cost,
         project.Goal, project.Requirements, project.Constraints, project.Assumptions, project.Description, project.Charter,
         project.CreatedAtUtc);
+
+    private bool IsActionVisible(ActionItem action, PortfolioQuery query, VisibilityGrant grant, VisibilityRules rules) =>
+        query.ViewAll
+        || (rules.ViewByOwner && action.OwnerUserId == query.CurrentUserId)
+        || (rules.ViewByManagerOrResponsible && action.ResponsibleUserId == query.CurrentUserId)
+        || (visibilityRules is not null && rules.ViewByApprovers && action.ApproverUserIds.Contains(query.CurrentUserId)) // an action's own approvers see it once visibility rules are installed
+        || grant.ActionIds.Contains(action.Id)
+        || grant.OrganizationUnitIds.Contains(action.OrganizationUnitId)
+        || (action.ProjectId is { } projectId && grant.ProjectIds.Contains(projectId));
 
     private static bool EqualsIgnoreCase(string? requested, string actual) =>
         string.Equals(requested, actual, StringComparison.OrdinalIgnoreCase);

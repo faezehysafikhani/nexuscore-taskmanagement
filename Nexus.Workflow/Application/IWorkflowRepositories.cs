@@ -34,6 +34,10 @@ public interface IWorkflowInstanceRepository
     Task<IReadOnlyList<WorkflowInstance>> ListForSubjectsAsync(Guid tenantId, string subjectType, IReadOnlyCollection<Guid> subjectIds, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This workflow repository cannot list approvals by subject.");
 
+    /// <summary>How many approvals of the tenant are still in progress. A repository written before this existed reports it as unsupported.</summary>
+    Task<int> CountInProgressAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This workflow repository cannot count approvals.");
+
     Task AddAsync(WorkflowInstance instance, CancellationToken cancellationToken);
 }
 

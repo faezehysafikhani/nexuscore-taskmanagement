@@ -83,4 +83,11 @@
 
 | کجا | چه چیزی | چرا (نیاز UI) | SQL |
 |---|---|---|---|
-| | | | |
+| Core | `ITaskCenterCountSource` (هر ماژول یکی ثبت می‌کند) + `GET /api/project-management/task-center/count` | عدد قرمز «کارتابل وظایف» در مرورگر از روی همه پروژه‌ها حساب می‌شد؛ حالا یک درخواست کوچک جدا | ندارد |
+| Core | `IProjectMembershipReader` (اختیاری؛ پیاده‌سازی در `Integrations.ProjectVisibility` از روی Team) | Portfolio باید بداند کاربر عضو تیم کدام پروژه است، بدون وابستگی به Team | ندارد |
+| Waterfall / Agile | `WaterfallTaskCenterCountSource`، `AgileTaskCenterCountSource`؛ متدهای مخزن `ListAssignedLeavesAsync` / `ListAssignedAsync` (با پیش‌فرض NotSupported) | همان قانون قبلی UI: جدید یا عقب‌افتاده، پروژه تأییدشده، بدون درخواست در انتظار تأیید | ندارد |
+| Portfolio | `ActionTaskCenterCountSource` (سهم اقدامات در عدد کارتابل) | Actions نباید به Core وابسته شود؛ Portfolio هر دو را می‌شناسد | ندارد |
+| Portfolio | `GET /api/portfolio/overview` (DTO فقط با فیلدهای صفحه + `isTeamMember`) | صفحه سبد پروژه‌ها و اقدامات با یک درخواست پر شود، نه ده‌ها درخواست با لیست GUID | ندارد |
+| Portfolio | `GET /api/portfolio/counts` (`overdueProjects`) | عدد قرمز «سبد پروژه‌ها و اقدامات» | ندارد |
+| Workflow (ماژول نیما — هماهنگ شود) | `GET /api/workflow/approval-center/count`؛ `IWorkflowInstanceRepository.CountInProgressAsync` (پیش‌فرض NotSupported)؛ `IWorkflowInstanceService.CountPendingAsync` | عدد قرمز «تاییدات»: برای کاربر، موارد منتظر او (با جانشینی)؛ برای دارنده `Workflow.Configure` همه موارد در جریان | ندارد |
+| تست | `Nexus.CompositionTests/MenuCountsTests.cs` (۵ تست) | | |

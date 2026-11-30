@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IAgileChecklistService, AgileChecklistService>();
         services.AddScoped<IAgileTaskStatusSubmissionService, AgileTaskStatusSubmissionService>();
         services.AddScoped<Nexus.ProjectManagement.Core.Application.IProjectProgressSource, AgileProjectProgressSource>();
+        services.AddScoped<Nexus.ProjectManagement.Core.Application.ITaskCenterCountSource, AgileTaskCenterCountSource>();
         services.AddScoped<SprintTracker>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IValidator<CreateAgileTaskRequest>, CreateAgileTaskRequestValidator>();

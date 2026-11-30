@@ -15,6 +15,7 @@ public static class DependencyInjection
         services.AddScoped<IVisibilityProvider, TeamMembershipVisibilityProvider>();
         services.AddScoped<IVisibilityProvider, OrganizationUnitManagerVisibilityProvider>();
         services.AddScoped<IVisibilityProvider, PendingApprovalVisibilityProvider>();
+        services.AddScoped<IProjectMembershipReader, TeamProjectMembershipReader>();
         return services;
     }
 }

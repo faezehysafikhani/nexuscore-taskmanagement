@@ -40,6 +40,23 @@ public sealed class WorkflowInstanceService(
         }).ToList());
     }
 
+    public async Task<Result<ApprovalCountDto>> CountPendingAsync(Guid tenantId, Guid approverUserId, bool countAll, CancellationToken cancellationToken)
+    {
+        if (countAll)
+        {
+            return Result.Success(new ApprovalCountDto(await repository.CountInProgressAsync(tenantId, cancellationToken)));
+        }
+
+        var delegations = delegationRepository is null
+            ? []
+            : await delegationRepository.ListActiveForDelegateAsync(tenantId, approverUserId, Today, cancellationToken);
+        var instances = delegations.Count == 0
+            ? await repository.ListPendingForApproverAsync(tenantId, approverUserId, cancellationToken)
+            : await repository.ListPendingForApproverAsync(
+                tenantId, approverUserId, delegations.Select(d => new ActingFor(d.DelegatorUserId, d.SubjectType)).ToList(), cancellationToken);
+        return Result.Success(new ApprovalCountDto(instances.Count));
+    }
+
     public async Task<Result<WorkflowInstanceDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var instance = await repository.GetByIdAsync(id, cancellationToken);

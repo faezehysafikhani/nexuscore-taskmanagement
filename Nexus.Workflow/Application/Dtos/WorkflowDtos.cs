@@ -59,3 +59,6 @@ public sealed record CreateWorkflowDelegationRequest(
 
 /// <summary>The approvals started for these subjects of one kind (for example the risks of a project): each subject's history in one call.</summary>
 public sealed record ListInstancesForSubjectsRequest(string SubjectType, IReadOnlyList<Guid> SubjectIds);
+
+/// <summary>The number on the approval centre's menu item.</summary>
+public sealed record ApprovalCountDto(int Count);

@@ -15,6 +15,12 @@ public sealed class ActivityRepository(WaterfallDbContext dbContext) : IActivity
             .OrderBy(activity => activity.Name)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Activity>> ListAssignedLeavesAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
+        await dbContext.Activities
+            .Where(activity => activity.TenantId == tenantId && activity.ResponsibleUserId == userId)
+            .Where(activity => !dbContext.Activities.Any(child => child.ParentActivityId == activity.Id))
+            .ToListAsync(cancellationToken);
+
     public async Task AddAsync(Activity activity, CancellationToken cancellationToken)
     {
         await dbContext.Activities.AddAsync(activity, cancellationToken);

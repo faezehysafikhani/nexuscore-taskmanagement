@@ -76,6 +76,21 @@ public static class WorkflowEndpoints
             })
             .RequireAuthorization(WorkflowPermissions.View);
 
+        // The number on the approval centre's menu item, asked for on its own when a page loads (no list, no histories).
+        approvalCenter.MapGet("/count", async (
+                ICurrentUserContext currentUser, IAuthorizationService authorization, HttpContext httpContext,
+                IWorkflowInstanceService service, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null || currentUser.UserId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                var countAll = (await authorization.AuthorizeAsync(httpContext.User, WorkflowPermissions.Configure)).Succeeded;
+                return (await service.CountPendingAsync(currentUser.TenantId.Value, currentUser.UserId.Value, countAll, cancellationToken)).ToApiResult();
+            })
+            .RequireAuthorization(WorkflowPermissions.View);
+
         // The approvals (with their decisions) started for a set of subjects of one kind - what a register screen shows next to each item.
         approvalCenter.MapPost("/for-subjects", async (ListInstancesForSubjectsRequest request, ICurrentUserContext currentUser, IWorkflowInstanceService service, CancellationToken cancellationToken) =>
             {
