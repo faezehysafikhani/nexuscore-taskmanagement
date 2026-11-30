@@ -91,6 +91,7 @@ public static class PermissionPrerequisites
         ["Tasks.UploadFiles"] = new[] { "Tasks.View" },
         ["Tasks.ManageAll"] = new[] { "Tasks.View" },
         ["Tasks.ManageRecurring"] = new[] { "Tasks.View" },
+        ["Tasks.Split"] = new[] { "Tasks.View", "Tasks.Create" },
         ["Tasks.ManageTags"] = new[] { "Tasks.View" }
     };
 

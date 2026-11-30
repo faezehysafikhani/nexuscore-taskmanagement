@@ -9,6 +9,12 @@ namespace Nexus.TaskManagement.Application;
 /// <summary>A part of a split task as one row (see <see cref="ITaskRepository.ListSplitPartsAsync"/>).</summary>
 public sealed record SplitPartRow(Guid Id, Guid SourceId, string Title, TaskItemStatus Status, DateOnly DueDate, Guid? ResponsibleUserId);
 
+/// <summary>How many parts a split task has and how many of them are completed.</summary>
+public sealed record SplitCount(Guid SourceId, int Total, int Completed);
+
+/// <summary>A task a part came from, as far as the signed-in user may see it.</summary>
+public sealed record SplitSourceRow(Guid Id, string Title, TaskItemStatus Status);
+
 /// <summary>A new task that is built and tracked but not saved yet: the caller saves, then finishes it.</summary>
 internal sealed record PreparedTask(TaskItem Task, TaskService.PostPlan? Plan);
 
@@ -66,7 +72,7 @@ public sealed class TaskSplitProgress(
             return;
         }
 
-        var parts = await repository.ListSplitPartsAsync(task.TenantId, [sourceId], cancellationToken);
+        var parts = await repository.ListSplitPartsAsync(task.TenantId, [sourceId], onlyVisible: false, cancellationToken);
         if (parts.Count == 0)
         {
             return;
@@ -105,9 +111,35 @@ internal sealed class TaskSplitService(
     ITaskAccessScope access,
     ITaskActivityService activity,
     ITaskManagementUnitOfWork unitOfWork,
-    ICurrentUserContext currentUser) : ITaskSplitService
+    ICurrentUserContext currentUser,
+    NexusCore.Application.Identity.Interfaces.ITaskPosts taskPosts) : ITaskSplitService
 {
     public const int MaxParts = 20;
+
+    /// <summary>
+    /// The owner of the split task asked for all of it, so they see every part - whoever splits it and whoever each part
+    /// goes to - without being made responsible: they are put on the part's access list. This is not giving the part to
+    /// them, so the limits of giving work to people do not apply; where tasks go to posts, it is their main post that is
+    /// put on the part (nothing is added if they hold none).
+    /// </summary>
+    private async Task<PreparedTask> LetOwnerSeeAsync(
+        PreparedTask item, TaskItem source, Guid tenantId, Guid me, IReadOnlyList<Guid>? responsible, CancellationToken cancellationToken)
+    {
+        if (source.OwnerUserId is not { } owner || owner == me || (responsible?.Contains(owner) ?? false))
+        {
+            return item;
+        }
+
+        item.Task.AssignUsers(item.Task.Assignees.Where(a => !a.IsResponsible && !a.IsActing).Select(a => a.UserId).Append(owner));
+        if (item.Plan is { } plan && taskPosts.Enabled
+            && (await taskPosts.GetMainPostsAsync(tenantId, [owner], cancellationToken)).TryGetValue(owner, out var ownerPost)
+            && !plan.Responsible.Contains(ownerPost))
+        {
+            item = item with { Plan = plan with { Access = (plan.Access ?? []).Append(ownerPost).Distinct().ToList() } };
+        }
+
+        return item;
+    }
 
     public async Task<Result<SplitTaskResultDto>> SplitAsync(Guid taskId, SplitTaskRequest request, CancellationToken cancellationToken)
     {
@@ -201,6 +233,7 @@ internal sealed class TaskSplitService(
 
             var item = created.Value;
             item.Task.SetSplitSource(task.Id);
+            item = await LetOwnerSeeAsync(item, task, tenantId, me, part.ResponsibleUserIds, cancellationToken);
             prepared.Add(item);
             copies.AddRange(attachments.Select(a => (Part: item, Source: a)));
         }

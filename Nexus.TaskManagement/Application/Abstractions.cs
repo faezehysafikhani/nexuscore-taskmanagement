@@ -25,10 +25,16 @@ public interface ITaskRepository
     Task<TaskItem?> GetForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The parts of these split tasks - one query for all of them, not one per task. Whoever is signed in: whoever may see
-    /// the split task sees what became of it.
+    /// The parts of these split tasks - one query for all of them, not one per task. onlyVisible: only those the signed-in
+    /// user may see (what a screen shows); otherwise all of them (the bookkeeping that follows the parts).
     /// </summary>
-    Task<IReadOnlyList<SplitPartRow>> ListSplitPartsAsync(Guid tenantId, IReadOnlyCollection<Guid> sourceIds, CancellationToken cancellationToken);
+    Task<IReadOnlyList<SplitPartRow>> ListSplitPartsAsync(Guid tenantId, IReadOnlyCollection<Guid> sourceIds, bool onlyVisible, CancellationToken cancellationToken);
+
+    /// <summary>How many parts each of these split tasks has and how many are completed - all of them, seen or not.</summary>
+    Task<IReadOnlyList<SplitCount>> CountSplitPartsAsync(Guid tenantId, IReadOnlyCollection<Guid> sourceIds, CancellationToken cancellationToken);
+
+    /// <summary>Of these tasks, the ones the signed-in user may see (id, title, status).</summary>
+    Task<IReadOnlyList<SplitSourceRow>> ListVisibleSplitSourcesAsync(Guid tenantId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken);
 
     /// <summary>The split task, whoever is signed in, for the bookkeeping that follows its parts (no access check).</summary>
     Task<TaskItem?> GetSplitSourceForUpdateAsync(Guid tenantId, Guid id, CancellationToken cancellationToken);

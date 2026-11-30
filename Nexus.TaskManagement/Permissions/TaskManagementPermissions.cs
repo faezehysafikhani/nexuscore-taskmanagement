@@ -15,6 +15,9 @@ public static class TaskManagementPermissions
     public const string ManageNotes = "Notes.Manage";
     public const string Comment = "Tasks.Comment";
 
+    /// <summary>Splitting a task into several tasks, each given to its own people (تقسیم فعالیت).</summary>
+    public const string Split = "Tasks.Split";
+
     /// <summary>
     /// See and manage every task of the organization. Without it a user sees only the tasks they
     /// own, are assigned to (directly, as a collaborator or through a team), and changes the
@@ -34,6 +37,7 @@ public static class TaskManagementPermissions
         new(UploadFiles, "TaskManagement", "افزودن و حذف پیوست فعالیت‌ها"),
         new(ManageNotes, "TaskManagement", "مدیریت یادداشت‌های شخصی"),
         new(Comment, "TaskManagement", "ثبت دیدگاه روی فعالیت‌ها"),
+        new(Split, "TaskManagement", "تقسیم فعالیت به چند فعالیت"),
         new(ManageAll, "TaskManagement", "مشاهده و مدیریت همه فعالیت‌های سازمان")
     ];
 }

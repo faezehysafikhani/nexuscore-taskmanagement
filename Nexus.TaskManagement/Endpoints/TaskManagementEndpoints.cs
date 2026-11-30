@@ -298,7 +298,7 @@ public static class TaskManagementEndpoints
             .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Edit);
         handoff.MapPost("/{id:guid}/split", async (Guid id, SplitTaskRequest r, ITaskSplitService s, CancellationToken ct) => (await s.SplitAsync(id, r, ct)).ToApiResult())
             .WithSummary("Split a task into several tasks, each given to its own people; the task itself stays, locked, as their record")
-            .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Create);
+            .RequireRateLimiting(NexusRateLimitPolicies.Write).RequireAuthorization(TaskManagementPermissions.Split);
 
         return app;
     }
