@@ -9,7 +9,7 @@ namespace Nexus.Bundles;
 /// <summary>
 /// In-app notifications about approvals (M6): the approver of the step now waiting is told an item waits for them, and
 /// the submitter is told when it is approved or rejected (with the reason). Only for the subject types listed in
-/// <see cref="Subjects"/> (project charters). A failed notification is logged and never fails the approval itself.
+/// <see cref="Subjects"/> (the project charter, risks, stakeholders, documents, delay reasons and contracts). A failed notification is logged and never fails the approval itself.
 /// </summary>
 public sealed class ApprovalNotifications(IServiceScopeFactory scopeFactory, ILogger<ApprovalNotifications> logger)
     : IDomainEventHandler<ApprovalStepAssigned>, IDomainEventHandler<ApprovalGranted>, IDomainEventHandler<ApprovalRejected>
@@ -19,7 +19,15 @@ public sealed class ApprovalNotifications(IServiceScopeFactory scopeFactory, ILo
     /// <summary>The subject types notified, with how they are named in a message.</summary>
     public static IReadOnlyDictionary<string, string> Subjects { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Project"] = "منشور پروژه"
+        ["Project"] = "منشور پروژه",
+        ["Risk"] = "ریسک",
+        ["RiskResponseStatus"] = "گزارش وضعیت پاسخ ریسک",
+        ["Stakeholder"] = "ذی‌نفع",
+        ["ProjectDocument"] = "سند",
+        ["DelayReason"] = "دلیل تأخیر",
+        ["Contract"] = "قرارداد",
+        ["ContractAddendum"] = "الحاقیه قرارداد",
+        ["ContractInvoice"] = "صورت‌حساب"
     };
 
     public async Task HandleAsync(ApprovalStepAssigned domainEvent, CancellationToken cancellationToken)

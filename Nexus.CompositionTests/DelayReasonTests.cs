@@ -205,10 +205,13 @@ public sealed class DelayReasonTests
     {
         var options = new DbContextOptionsBuilder<ProgressDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         var id = Guid.NewGuid();
+        Guid? activityId = null;
         await using (var db = new ProgressDbContext(options))
         {
             var reason = new DelayReason(id, Tenant, Project, Today, DelayRootCause.HumanResources, "Key engineer left");
-            reason.UpdateDetails(Today, DelayRootCause.HumanResources, "Key engineer left", 30, 1_000_000_000m, "Hire a contractor");
+            var activity = Guid.NewGuid();
+            reason.UpdateDetails(Today, DelayRootCause.HumanResources, "Key engineer left", 30, 1_000_000_000m, "Hire a contractor", activity);
+            activityId = activity;
             db.DelayReasons.Add(reason);
             db.ProgressUpdates.Add(new ProgressUpdate(Guid.NewGuid(), Tenant, Project, Today, 50, 40));
             await db.SaveChangesAsync();
@@ -220,6 +223,7 @@ public sealed class DelayReasonTests
             Assert.Equal(DelayRootCause.HumanResources, loaded.RootCause);
             Assert.Equal(30, loaded.TimeImpactDays);
             Assert.Equal(1_000_000_000m, loaded.CostImpact);
+            Assert.Equal(activityId, loaded.ActivityId);
             Assert.Equal(1, await db.ProgressUpdates.CountAsync());
         }
     }

@@ -48,6 +48,7 @@ IF OBJECT_ID(N'[progress].[DelayReasons]', N'U') IS NULL
         [TimeImpactDays] int NULL,
         [CostImpact] decimal(18,0) NULL,
         [CorrectiveAction] nvarchar(2000) NULL,
+        [ActivityId] uniqueidentifier NULL,
         [ApprovalStatus] int NOT NULL,
         [CreatedAtUtc] datetimeoffset NOT NULL,
         [CreatedByUserId] uniqueidentifier NULL,
@@ -55,6 +56,9 @@ IF OBJECT_ID(N'[progress].[DelayReasons]', N'U') IS NULL
         [ModifiedByUserId] uniqueidentifier NULL,
         CONSTRAINT [PK_DelayReasons] PRIMARY KEY ([Id])
     );
+
+IF COL_LENGTH(N'[progress].[DelayReasons]', N'ActivityId') IS NULL
+    ALTER TABLE [progress].[DelayReasons] ADD [ActivityId] uniqueidentifier NULL;
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_DelayReasons_ProjectId' AND object_id = OBJECT_ID(N'[progress].[DelayReasons]'))
     CREATE INDEX [IX_DelayReasons_ProjectId] ON [progress].[DelayReasons] ([ProjectId]);

@@ -422,7 +422,7 @@ public sealed class ProjectApprovalIntegrityTests
 
         await notices.HandleAsync(new ApprovalStepAssigned("Project", project, Tenant, 1, "تایید نهایی", Approver, Manager), default);
         await notices.HandleAsync(new ApprovalRejected("Project", project, Tenant, Approver, "هزینه بیش از حد است", Manager), default);
-        await notices.HandleAsync(new ApprovalStepAssigned("Risk", Guid.NewGuid(), Tenant, 1, "x", Approver, Manager), default); // not a charter
+        await notices.HandleAsync(new ApprovalStepAssigned("Task", Guid.NewGuid(), Tenant, 1, "x", Approver, Manager), default); // not a notified subject
 
         Assert.Equal(2, inbox.Sent.Count);
         Assert.Equal(Approver, inbox.Sent[0].UserId);

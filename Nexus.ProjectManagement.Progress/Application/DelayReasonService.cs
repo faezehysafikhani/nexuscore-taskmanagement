@@ -56,7 +56,7 @@ public sealed class DelayReasonService(
         }
 
         var reason = new DelayReason(Guid.NewGuid(), request.TenantId, request.ProjectId, request.RegisterDate, request.RootCause, request.Description);
-        reason.UpdateDetails(request.RegisterDate, request.RootCause, request.Description, request.TimeImpactDays, request.CostImpact, request.CorrectiveAction);
+        reason.UpdateDetails(request.RegisterDate, request.RootCause, request.Description, request.TimeImpactDays, request.CostImpact, request.CorrectiveAction, request.ActivityId);
 
         await repository.AddAsync(reason, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -87,7 +87,7 @@ public sealed class DelayReasonService(
             return Result.Failure<DelayReasonDto>(Error.Validation("Description is required."));
         }
 
-        reason.UpdateDetails(request.RegisterDate, request.RootCause, request.Description, request.TimeImpactDays, request.CostImpact, request.CorrectiveAction);
+        reason.UpdateDetails(request.RegisterDate, request.RootCause, request.Description, request.TimeImpactDays, request.CostImpact, request.CorrectiveAction, request.ActivityId);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(reason));
     }
@@ -156,5 +156,5 @@ public sealed class DelayReasonService(
     private static DelayReasonDto ToDto(DelayReason reason) => new(
         reason.Id, reason.TenantId, reason.ProjectId, reason.RegisterDate, reason.RootCause, reason.Description,
         reason.TimeImpactDays, reason.CostImpact, reason.CorrectiveAction, reason.ApprovalStatus,
-        reason.CreatedByUserId);
+        reason.CreatedByUserId, reason.ActivityId);
 }

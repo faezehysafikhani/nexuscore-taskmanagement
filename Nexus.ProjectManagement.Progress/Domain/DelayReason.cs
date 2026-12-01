@@ -51,11 +51,15 @@ public sealed class DelayReason : AuditableEntity<Guid>
     public decimal? CostImpact { get; private set; }
 
     public string? CorrectiveAction { get; private set; }
+
+    /// <summary>The schedule activity or task this delay concerns. Opaque: the module neither checks nor follows it (no dependency on the
+    /// schedule modules); the screen that shows it knows where it points. Null when the delay is about the project as a whole.</summary>
+    public Guid? ActivityId { get; private set; }
     public ApprovalStatus ApprovalStatus { get; private set; }
 
     public void UpdateDetails(
         DateOnly registerDate, DelayRootCause rootCause, string description,
-        int? timeImpactDays, decimal? costImpact, string? correctiveAction)
+        int? timeImpactDays, decimal? costImpact, string? correctiveAction, Guid? activityId = null)
     {
         RegisterDate = registerDate;
         RootCause = rootCause;
@@ -63,6 +67,7 @@ public sealed class DelayReason : AuditableEntity<Guid>
         TimeImpactDays = timeImpactDays;
         CostImpact = costImpact;
         CorrectiveAction = correctiveAction;
+        ActivityId = activityId;
     }
 
     public void MarkPendingApproval() => ApprovalStatus = ApprovalStatus.PendingApproval;
