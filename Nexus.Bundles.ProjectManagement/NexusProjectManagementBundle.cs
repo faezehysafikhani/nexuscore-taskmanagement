@@ -24,6 +24,7 @@ using Nexus.ProjectManagement.Agile;
 using Nexus.ProjectManagement.Agile.Endpoints;
 using Nexus.ProjectManagement.Agile.Infrastructure;
 using Nexus.ProjectManagement.Contracts;
+using Nexus.ProjectManagement.Contracts.Application;
 using Nexus.ProjectManagement.Contracts.Endpoints;
 using Nexus.ProjectManagement.Contracts.Infrastructure;
 using Nexus.ProjectManagement.Core;
@@ -80,6 +81,7 @@ public sealed class NexusProjectManagementOptions
     public Action<ProjectOptions>? Project { get; set; }
     public Action<WaterfallOptions>? Waterfall { get; set; }
     public Action<AnalyticsOptions>? Analytics { get; set; }
+    public Action<ContractsOptions>? Contracts { get; set; }
 }
 
 /// <summary>
@@ -111,7 +113,7 @@ public static class NexusProjectManagementBundle
         services.AddStakeholderManagement();
         services.AddProgressManagement();
         services.AddProjectDocuments();
-        services.AddContractManagement();
+        services.AddContractManagement(options.Contracts);
         services.AddProjectHistory();
         services.AddItemDelegation();
 

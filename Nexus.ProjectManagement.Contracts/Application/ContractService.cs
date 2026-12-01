@@ -8,13 +8,19 @@ namespace Nexus.ProjectManagement.Contracts.Application;
 public sealed class ContractService(
     IContractRepository repository,
     IContractsUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IContractService
+    IApprovalRequester approvalRequester,
+    ContractAccessGuard? access = null) : IContractService
 {
     public const int MaxNumberLength = 50;
     public const string SubjectType = "Contract";
 
     public async Task<Result<IReadOnlyList<ContractDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await access.ViewAsync(projectId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<IReadOnlyList<ContractDto>>(denied);
+        }
+
         var contracts = await repository.ListContractsAsync(projectId, cancellationToken);
         var ids = contracts.Select(c => c.Id).ToList();
         var addenda = (await repository.ListAddendaAsync(ids, cancellationToken)).GroupBy(a => a.ContractId).ToDictionary(g => g.Key, g => g.ToList());
@@ -28,7 +34,23 @@ public sealed class ContractService(
 
     public async Task<Result<IReadOnlyList<ContractDetailDto>>> ListForProjectsAsync(ListContractsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var projectIds = request.ProjectIds.Distinct().ToList();
+        // Projects whose contracts the user may not see are left out (not an error: the list is "for these projects, what I may see").
+        var projectIds = new List<Guid>();
+        var invoiceProjects = new HashSet<Guid>();
+        foreach (var projectId in request.ProjectIds.Distinct())
+        {
+            if (!await access.MayViewAsync(projectId, ContractAccessArea.Contract, cancellationToken))
+            {
+                continue;
+            }
+
+            projectIds.Add(projectId);
+            if (await access.MayViewAsync(projectId, ContractAccessArea.Invoice, cancellationToken))
+            {
+                invoiceProjects.Add(projectId);
+            }
+        }
+
         if (projectIds.Count == 0)
         {
             return Result.Success<IReadOnlyList<ContractDetailDto>>([]);
@@ -44,7 +66,7 @@ public sealed class ContractService(
             .Select(c =>
             {
                 var contractAddenda = addenda.GetValueOrDefault(c.Id) ?? [];
-                var contractInvoices = invoices.GetValueOrDefault(c.Id) ?? [];
+                var contractInvoices = invoiceProjects.Contains(c.ProjectId) ? invoices.GetValueOrDefault(c.Id) ?? [] : [];
                 return new ContractDetailDto(
                     ContractMapper.ToDto(c, ContractCalculator.Summarize(c, contractAddenda, contractInvoices)),
                     contractAddenda.OrderBy(a => a.Number).Select(ContractMapper.ToDto).ToList(),
@@ -55,6 +77,11 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDetailDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
+        if (await access.ViewOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractDetailDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(id, cancellationToken);
         if (contract is null)
         {
@@ -62,7 +89,9 @@ public sealed class ContractService(
         }
 
         var addenda = await repository.ListAddendaAsync(id, cancellationToken);
-        var invoices = await repository.ListInvoicesAsync(id, cancellationToken);
+        var invoices = await access.MayViewAsync(contract.ProjectId, ContractAccessArea.Invoice, cancellationToken)
+            ? await repository.ListInvoicesAsync(id, cancellationToken)
+            : [];
         return Result.Success(new ContractDetailDto(
             ContractMapper.ToDto(contract, ContractCalculator.Summarize(contract, addenda, invoices)),
             addenda.OrderBy(a => a.Number).Select(ContractMapper.ToDto).ToList(),
@@ -71,6 +100,11 @@ public sealed class ContractService(
 
     public async Task<Result<ProjectContractsSummaryDto>> GetProjectSummaryAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await access.ViewAsync(projectId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ProjectContractsSummaryDto>(denied);
+        }
+
         var contracts = await repository.ListContractsAsync(projectId, cancellationToken);
         var ids = contracts.Select(c => c.Id).ToList();
         var addenda = (await repository.ListAddendaAsync(ids, cancellationToken)).GroupBy(a => a.ContractId).ToDictionary(g => g.Key, g => g.ToList());
@@ -94,6 +128,11 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> CreateAsync(CreateContractRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageAsync(request.ProjectId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractDto>(denied);
+        }
+
         var number = ContractMapper.NormalizeNumber(request.ContractNumber);
         var error = Validate(number, request.Title, request.Counterparty, request.StartDate, request.EndDate, request.OriginalAmount);
         if (error is not null)
@@ -117,6 +156,11 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> UpdateAsync(Guid id, UpdateContractRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(id, cancellationToken);
         if (contract is null)
         {
@@ -160,6 +204,11 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> ChangeStatusAsync(Guid id, ChangeContractStatusRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(id, cancellationToken);
         if (contract is null)
         {
@@ -184,6 +233,11 @@ public sealed class ContractService(
 
     public async Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         var contract = await repository.GetContractAsync(id, cancellationToken);
         if (contract is null)
         {
@@ -214,6 +268,11 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> SubmitForApprovalAsync(Guid id, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(id, cancellationToken);
         if (contract is null)
         {

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Nexus.Integrations.ProjectGovernance.Application;
 using Nexus.Integrations.ProjectGovernance.Permissions;
+using Nexus.ProjectManagement.Contracts.Application;
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Waterfall.Application;
 using NexusCore.Application.Identity.Permissions;
@@ -22,6 +23,9 @@ public static class DependencyInjection
         services.AddScoped<IGovernanceSettingsService>(provider => provider.GetRequiredService<GovernanceSettingsService>());
         services.Replace(ServiceDescriptor.Scoped<IVisibilityRules>(provider => provider.GetRequiredService<GovernanceSettingsService>()));
         services.Replace(ServiceDescriptor.Scoped<IProgressRejectionPolicy>(provider => provider.GetRequiredService<GovernanceSettingsService>()));
+        // Answers the contracts module's "who may see / manage this project's contracts and invoices"; the module asks only when its
+        // EnforceAccessMatrix option is on, so registering it changes nothing by itself.
+        services.TryAddScoped<IContractAccessPolicy, GovernanceContractAccessPolicy>();
         services.AddSingleton<IPermissionCatalog, ProjectGovernancePermissionCatalog>();
 
         services.AddAuthorization(options =>

@@ -8,12 +8,18 @@ namespace Nexus.ProjectManagement.Contracts.Application;
 public sealed class ContractAddendumService(
     IContractRepository repository,
     IContractsUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IContractAddendumService
+    IApprovalRequester approvalRequester,
+    ContractAccessGuard? access = null) : IContractAddendumService
 {
     public const string SubjectType = "ContractAddendum";
 
     public async Task<Result<IReadOnlyList<ContractAddendumDto>>> ListAsync(Guid contractId, CancellationToken cancellationToken)
     {
+        if (await access.ViewOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<IReadOnlyList<ContractAddendumDto>>(denied);
+        }
+
         if (await repository.GetContractAsync(contractId, cancellationToken) is null)
         {
             return Result.Failure<IReadOnlyList<ContractAddendumDto>>(Error.NotFound("Contract not found."));
@@ -25,6 +31,11 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> CreateAsync(Guid contractId, CreateContractAddendumRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractAddendumDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(contractId, cancellationToken);
         if (contract is null)
         {
@@ -51,6 +62,11 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> UpdateAsync(Guid contractId, Guid addendumId, UpdateContractAddendumRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractAddendumDto>(denied);
+        }
+
         var addendum = await GetOwnedAsync(contractId, addendumId, cancellationToken);
         if (addendum is null)
         {
@@ -80,6 +96,11 @@ public sealed class ContractAddendumService(
 
     public async Task<Result> DeleteAsync(Guid contractId, Guid addendumId, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         var addendum = await GetOwnedAsync(contractId, addendumId, cancellationToken);
         if (addendum is null)
         {
@@ -98,6 +119,11 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> SubmitForApprovalAsync(Guid contractId, Guid addendumId, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractAddendumDto>(denied);
+        }
+
         var addendum = await GetOwnedAsync(contractId, addendumId, cancellationToken);
         if (addendum is null)
         {

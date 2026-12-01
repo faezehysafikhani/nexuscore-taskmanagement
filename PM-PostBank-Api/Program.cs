@@ -48,6 +48,9 @@ builder.Services.AddNexusProjectManagement(builder.Configuration, pm =>
     };
 
     pm.Analytics = o => { o.ProgressFromProjectPlan = true; o.OnlyApprovedProjects = true; };
+
+    // Each project's contract / invoice access settings (admin, manager, team) are applied by the backend, not only shown by the UI.
+    pm.Contracts = o => o.EnforceAccessMatrix = true;
 });
 
 builder.Services.AddEndpointsApiExplorer();

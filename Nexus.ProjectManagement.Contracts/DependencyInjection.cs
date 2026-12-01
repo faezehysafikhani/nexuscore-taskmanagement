@@ -16,9 +16,12 @@ public static class DependencyInjection
 {
     /// <summary>Requires AddProjectManagementCore(). Optional: AddWorkflowApplication() - without
     /// it contracts, addenda and invoices are approved as soon as they are submitted.</summary>
-    public static IServiceCollection AddContractManagement(this IServiceCollection services)
+    public static IServiceCollection AddContractManagement(this IServiceCollection services, Action<ContractsOptions>? configure = null)
     {
-        
+        var options = new ContractsOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.AddScoped<ContractAccessGuard>();
         services.AddScoped<IProjectDeletionParticipant, ContractsProjectDeletionParticipant>();services.AddScoped<IContractService, ContractService>();
         services.AddScoped<IContractAddendumService, ContractAddendumService>();
         services.AddScoped<IContractInvoiceService, ContractInvoiceService>();

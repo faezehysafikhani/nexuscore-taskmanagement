@@ -8,12 +8,18 @@ namespace Nexus.ProjectManagement.Contracts.Application;
 public sealed class ContractInvoiceService(
     IContractRepository repository,
     IContractsUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IContractInvoiceService
+    IApprovalRequester approvalRequester,
+    ContractAccessGuard? access = null) : IContractInvoiceService
 {
     public const string SubjectType = "ContractInvoice";
 
     public async Task<Result<IReadOnlyList<ContractInvoiceDto>>> ListAsync(Guid contractId, CancellationToken cancellationToken)
     {
+        if (await access.ViewOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure<IReadOnlyList<ContractInvoiceDto>>(denied);
+        }
+
         if (await repository.GetContractAsync(contractId, cancellationToken) is null)
         {
             return Result.Failure<IReadOnlyList<ContractInvoiceDto>>(Error.NotFound("Contract not found."));
@@ -26,6 +32,11 @@ public sealed class ContractInvoiceService(
 
     public async Task<Result<ContractInvoiceDto>> CreateAsync(Guid contractId, CreateContractInvoiceRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractInvoiceDto>(denied);
+        }
+
         var contract = await repository.GetContractAsync(contractId, cancellationToken);
         if (contract is null)
         {
@@ -54,6 +65,11 @@ public sealed class ContractInvoiceService(
 
     public async Task<Result<ContractInvoiceDto>> UpdateAsync(Guid contractId, Guid invoiceId, UpdateContractInvoiceRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractInvoiceDto>(denied);
+        }
+
         var invoice = await GetOwnedAsync(contractId, invoiceId, cancellationToken);
         if (invoice is null)
         {
@@ -90,6 +106,11 @@ public sealed class ContractInvoiceService(
 
     public async Task<Result> DeleteAsync(Guid contractId, Guid invoiceId, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         var invoice = await GetOwnedAsync(contractId, invoiceId, cancellationToken);
         if (invoice is null)
         {
@@ -108,6 +129,11 @@ public sealed class ContractInvoiceService(
 
     public async Task<Result<ContractInvoiceDto>> SubmitForApprovalAsync(Guid contractId, Guid invoiceId, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractInvoiceDto>(denied);
+        }
+
         var invoice = await GetOwnedAsync(contractId, invoiceId, cancellationToken);
         if (invoice is null)
         {
@@ -142,6 +168,11 @@ public sealed class ContractInvoiceService(
 
     public async Task<Result<ContractInvoiceDto>> RecordPaymentAsync(Guid contractId, Guid invoiceId, RecordInvoicePaymentRequest request, CancellationToken cancellationToken)
     {
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Invoice, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ContractInvoiceDto>(denied);
+        }
+
         var invoice = await GetOwnedAsync(contractId, invoiceId, cancellationToken);
         if (invoice is null)
         {
