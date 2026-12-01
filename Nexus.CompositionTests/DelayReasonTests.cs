@@ -177,6 +177,30 @@ public sealed class DelayReasonTests
     }
 
     [Fact]
+    public async Task WholeLife_Made_Edited_Sent_Locked_Rejected_Fixed_Approved_Deleted()
+    {
+        var repository = new FakeRepository();
+        var unitOfWork = new FakeUnitOfWork();
+        var service = NewService(repository, unitOfWork, ApprovalRequestOutcome.Submitted);
+        var id = (await service.CreateAsync(Create(), default)).Value!.Id;
+        Assert.True((await service.UpdateAsync(id, new UpdateDelayReasonRequest(Today, DelayRootCause.Other, "Changed", 3, null, null), default)).IsSuccess);
+
+        Assert.True((await service.SubmitForApprovalAsync(id, default)).IsSuccess);
+        Assert.Equal("approval.already_pending", (await service.SubmitForApprovalAsync(id, default)).Error.Code);
+        Assert.False((await service.UpdateAsync(id, new UpdateDelayReasonRequest(Today, DelayRootCause.Other, "Edited while pending", 3, null, null), default)).IsSuccess);
+        Assert.False((await service.DeleteAsync(id, default)).IsSuccess);
+
+        await new DelayReasonApprovalRejectedHandler(repository, unitOfWork).HandleAsync(new ApprovalRejected("DelayReason", id, Tenant, null, null), default);
+        Assert.True((await service.UpdateAsync(id, new UpdateDelayReasonRequest(Today, DelayRootCause.Other, "Fixed", 3, null, null), default)).IsSuccess);
+        Assert.True((await service.SubmitForApprovalAsync(id, default)).IsSuccess);
+        await new DelayReasonApprovalGrantedHandler(repository, unitOfWork).HandleAsync(new ApprovalGranted("DelayReason", id, Tenant, null, null), default);
+        Assert.Equal(ApprovalStatus.Approved, (await service.GetAsync(id, default)).Value!.ApprovalStatus);
+
+        Assert.True((await service.DeleteAsync(id, default)).IsSuccess);
+        Assert.Equal("not_found", (await service.GetAsync(id, default)).Error.Code);
+    }
+
+    [Fact]
     public async Task RoundTripsThroughEfCore_AndLeavesProgressUpdatesAlone()
     {
         var options = new DbContextOptionsBuilder<ProgressDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
