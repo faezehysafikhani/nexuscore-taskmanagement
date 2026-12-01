@@ -17,6 +17,9 @@ public interface IProjectOwnershipAuthorizer
     Task<Error?> CheckManageAsync(Guid projectId, CancellationToken cancellationToken);
 
     Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken);
+
+    /// <summary>Whether <paramref name="userId"/> may be named responsible on the project: its manager, owner or a team member.</summary>
+    Task<Error?> CheckResponsibleAsync(Guid projectId, Guid? userId, CancellationToken cancellationToken);
 }
 
 public sealed class ProjectOwnershipAuthorizer(
@@ -28,6 +31,23 @@ public sealed class ProjectOwnershipAuthorizer(
     public Task<Error?> CheckManageAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: false, cancellationToken);
 
     public Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: true, cancellationToken);
+
+    public async Task<Error?> CheckResponsibleAsync(Guid projectId, Guid? userId, CancellationToken cancellationToken)
+    {
+        if (options?.EnforceOwnership != true || userId is not { } person)
+        {
+            return null;
+        }
+
+        var project = await projects.GetByIdAsync(projectId, cancellationToken);
+        if (project is null || person == project.ManagerUserId || person == project.OwnerUserId || membership is null
+            || (await membership.ListProjectIdsForUserAsync(project.TenantId, person, cancellationToken)).Contains(projectId))
+        {
+            return null;
+        }
+
+        return Error.Validation("مسئول انتخاب‌شده عضو تیم این پروژه نیست.");
+    }
 
     private async Task<Error?> CheckAsync(Guid projectId, bool includeTeam, CancellationToken cancellationToken)
     {
@@ -65,4 +85,7 @@ public static class ProjectOwnershipExtensions
 
     public static Task<Error?> ContributeAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, CancellationToken cancellationToken) =>
         authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckContributeAsync(projectId, cancellationToken);
+
+    public static Task<Error?> ResponsibleAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, Guid? userId, CancellationToken cancellationToken) =>
+        authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckResponsibleAsync(projectId, userId, cancellationToken);
 }

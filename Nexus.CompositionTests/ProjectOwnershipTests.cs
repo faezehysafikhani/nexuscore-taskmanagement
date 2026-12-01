@@ -119,6 +119,18 @@ public sealed class ProjectOwnershipTests
     }
 
     [Fact]
+    public async Task A_risk_owner_must_belong_to_the_project_team()
+    {
+        var project = NewProject();
+        var db = new RiskManagementDbContext(new DbContextOptionsBuilder<RiskManagementDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var service = new RiskService(new RiskRepository(db), db, new NoApproval(), new RiskSettingsRepository(db), Authorizer(project, Manager));
+
+        Assert.Equal("validation.error", (await service.CreateAsync(new CreateRiskRequest(Tenant, project.Id, "R", 3, 3, 3, null, Outsider), default)).Error.Code);
+        Assert.True((await service.CreateAsync(new CreateRiskRequest(Tenant, project.Id, "R", 3, 3, 3, null, Member), default)).IsSuccess);
+        Assert.True((await service.CreateAsync(new CreateRiskRequest(Tenant, project.Id, "R", 3, 3, 3, null, Owner), default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task Stakeholders_and_delay_reasons_follow_the_same_rule()
     {
         var project = NewProject();

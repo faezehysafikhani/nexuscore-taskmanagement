@@ -78,6 +78,11 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(Error.Validation("Description is required."));
         }
 
+        if (await ownership.ResponsibleAsync(request.ProjectId, request.RiskOwnerUserId, cancellationToken) is { } notMember)
+        {
+            return Result.Failure<RiskDto>(notMember);
+        }
+
         var (probability, severity, impact) = Scores(request.ProbabilityScore, request.SeverityScore, request.ImpactScore,
             request.ProbabilityLevel, request.ImpactLevel);
         var risk = new Risk(Guid.NewGuid(), request.TenantId, request.ProjectId, request.Description, probability, severity, impact);
@@ -110,6 +115,11 @@ public sealed class RiskService(
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result.Failure<RiskDto>(Error.Validation("Description is required."));
+        }
+
+        if (await ownership.ResponsibleAsync(risk.ProjectId, request.RiskOwnerUserId, cancellationToken) is { } notMember)
+        {
+            return Result.Failure<RiskDto>(notMember);
         }
 
         var (probability, severity, impact) = Scores(request.ProbabilityScore, request.SeverityScore, request.ImpactScore,
