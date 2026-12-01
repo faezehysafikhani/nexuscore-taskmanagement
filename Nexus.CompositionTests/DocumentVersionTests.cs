@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Nexus.ProjectManagement.Documents.Application;
 using Nexus.ProjectManagement.Documents.Application.Dtos;
+using Nexus.ProjectManagement.Documents.Application.EventHandlers;
 using Nexus.ProjectManagement.Documents.Domain;
 using Nexus.ProjectManagement.Documents.Infrastructure;
 using NexusCore.Application.Approvals;
@@ -187,6 +188,28 @@ public sealed class DocumentVersionTests
         await fixture.Service.UploadVersionAsync(id, NextVersion(), Bytes("new"), default);
 
         Assert.Equal(ApprovalStatus.NotSubmitted, (await fixture.Service.GetAsync(id, default)).Value!.ApprovalStatus);
+    }
+
+    [Fact]
+    public async Task ADocumentRejectedByTheWorkflow_CanGetANewVersion_ThenBeDeletedWithAllItsFiles()
+    {
+        var fixture = Build(ApprovalRequestOutcome.Submitted);
+        var id = await UploadAsync(fixture);
+        await fixture.Service.SubmitForApprovalAsync(id, default);
+        Assert.Equal("approval.already_pending", (await fixture.Service.SubmitForApprovalAsync(id, default)).Error.Code);
+        Assert.False((await fixture.Service.UpdateAsync(id, new UpdateProjectDocumentRequest("edited", ProjectDocumentType.Report), default)).IsSuccess);
+
+        await new ProjectDocumentApprovalRejectedHandler(fixture.Repository, fixture.UnitOfWork)
+            .HandleAsync(new ApprovalRejected("ProjectDocument", id, Tenant, null, null), default);
+        Assert.Equal(ApprovalStatus.Rejected, (await fixture.Service.GetAsync(id, default)).Value!.ApprovalStatus);
+
+        Assert.True((await fixture.Service.UploadVersionAsync(id, NextVersion(), Bytes("v2"), default)).IsSuccess);
+        Assert.Equal(2, fixture.Repository.Versions.Count);
+
+        Assert.True((await fixture.Service.DeleteAsync(id, default)).IsSuccess);
+        Assert.Empty(fixture.Storage.Files);
+        Assert.Empty(fixture.Repository.Versions);
+        Assert.Equal("not_found", (await fixture.Service.GetAsync(id, default)).Error.Code);
     }
 
     [Fact]
