@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Progress.Application.Dtos;
 using Nexus.ProjectManagement.Progress.Domain;
 using NexusCore.Application.Approvals;
@@ -11,7 +12,8 @@ namespace Nexus.ProjectManagement.Progress.Application;
 public sealed class DelayReasonService(
     IDelayReasonRepository repository,
     IProgressUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IDelayReasonService
+    IApprovalRequester approvalRequester,
+    IProjectOwnershipAuthorizer? ownership = null) : IDelayReasonService
 {
     public const string SubjectType = "DelayReason";
 
@@ -43,6 +45,11 @@ public sealed class DelayReasonService(
 
     public async Task<Result<DelayReasonDto>> CreateAsync(CreateDelayReasonRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<DelayReasonDto>(denied);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result.Failure<DelayReasonDto>(Error.Validation("Description is required."));
@@ -62,6 +69,11 @@ public sealed class DelayReasonService(
         if (reason is null)
         {
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
+        }
+
+        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<DelayReasonDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -88,6 +100,11 @@ public sealed class DelayReasonService(
             return Result.Failure(Error.NotFound("Delay reason not found."));
         }
 
+        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         // An approval request is already open for this delay reason; deleting it now would leave the
         // workflow instance pointing at a subject that no longer exists.
         if (reason.ApprovalStatus == ApprovalStatus.PendingApproval)
@@ -106,6 +123,11 @@ public sealed class DelayReasonService(
         if (reason is null)
         {
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
+        }
+
+        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<DelayReasonDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.

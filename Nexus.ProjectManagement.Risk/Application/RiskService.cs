@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using System.Text.Json;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Domain;
@@ -15,7 +16,8 @@ public sealed class RiskService(
     IRiskRepository repository,
     IRiskUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    IRiskSettingsRepository? settingsRepository = null) : IRiskService
+    IRiskSettingsRepository? settingsRepository = null,
+    IProjectOwnershipAuthorizer? ownership = null) : IRiskService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -66,6 +68,11 @@ public sealed class RiskService(
 
     public async Task<Result<RiskDto>> CreateAsync(CreateRiskRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskDto>(denied);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result.Failure<RiskDto>(Error.Validation("Description is required."));
@@ -87,6 +94,11 @@ public sealed class RiskService(
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -115,6 +127,11 @@ public sealed class RiskService(
             return Result.Failure(Error.NotFound("Risk not found."));
         }
 
+        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         // An approval request is already open for this risk; deleting it now would leave the
         // workflow instance pointing at a subject that no longer exists.
         if (risk.ApprovalStatus == ApprovalStatus.PendingApproval)
@@ -133,6 +150,11 @@ public sealed class RiskService(
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -164,6 +186,11 @@ public sealed class RiskService(
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskDto>(denied);
         }
 
         if (!Enum.IsDefined(request.Status))
@@ -198,6 +225,11 @@ public sealed class RiskService(
 
     public async Task<Result<RiskSettingsDto>> SaveSettingsAsync(SaveRiskSettingsRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.ManageAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskSettingsDto>(denied);
+        }
+
         if (settingsRepository is null)
         {
             return Result.Failure<RiskSettingsDto>(Error.Conflict("Risk settings are not available in this deployment."));

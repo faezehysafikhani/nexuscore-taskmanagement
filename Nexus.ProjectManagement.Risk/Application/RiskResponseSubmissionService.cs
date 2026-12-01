@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Domain;
 using NexusCore.Application.Approvals;
@@ -14,7 +15,8 @@ public sealed class RiskResponseSubmissionService(
     IRiskRepository riskRepository,
     IRiskService riskService,
     IRiskUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IRiskResponseSubmissionService
+    IApprovalRequester approvalRequester,
+    IProjectOwnershipAuthorizer? ownership = null) : IRiskResponseSubmissionService
 {
     public const string SubjectType = "RiskResponseStatus";
 
@@ -47,6 +49,11 @@ public sealed class RiskResponseSubmissionService(
         if (risk is null)
         {
             return Result.Failure<RiskResponseSubmissionDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<RiskResponseSubmissionDto>(denied);
         }
 
         if (risk.ApprovalStatus != ApprovalStatus.Approved)

@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.StakeholderManagement.Application.Dtos;
 using Nexus.ProjectManagement.StakeholderManagement.Domain;
 using NexusCore.Application.Approvals;
@@ -11,7 +12,8 @@ public sealed class StakeholderService(
     IStakeholderRepository repository,
     IStakeholderUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    IStakeholderSettingsRepository? settingsRepository = null) : IStakeholderService
+    IStakeholderSettingsRepository? settingsRepository = null,
+    IProjectOwnershipAuthorizer? ownership = null) : IStakeholderService
 {
     public async Task<Result<IReadOnlyList<StakeholderDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -50,6 +52,11 @@ public sealed class StakeholderService(
 
     public async Task<Result<StakeholderSettingsDto>> SaveSettingsAsync(SaveStakeholderSettingsRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.ManageAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<StakeholderSettingsDto>(denied);
+        }
+
         if (settingsRepository is null)
         {
             return Result.Failure<StakeholderSettingsDto>(Error.Conflict("Stakeholder settings are not available in this deployment."));
@@ -133,6 +140,11 @@ public sealed class StakeholderService(
 
     public async Task<Result<StakeholderDto>> CreateAsync(CreateStakeholderRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<StakeholderDto>(denied);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result.Failure<StakeholderDto>(Error.Validation("Name is required."));
@@ -153,6 +165,11 @@ public sealed class StakeholderService(
         if (stakeholder is null)
         {
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
+        }
+
+        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<StakeholderDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -180,6 +197,11 @@ public sealed class StakeholderService(
             return Result.Failure(Error.NotFound("Stakeholder not found."));
         }
 
+        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         // An approval request is already open for this stakeholder; deleting it now would leave the
         // workflow instance pointing at a subject that no longer exists.
         if (stakeholder.ApprovalStatus == ApprovalStatus.PendingApproval)
@@ -198,6 +220,11 @@ public sealed class StakeholderService(
         if (stakeholder is null)
         {
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
+        }
+
+        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<StakeholderDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.

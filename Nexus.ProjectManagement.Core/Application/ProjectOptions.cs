@@ -11,4 +11,9 @@ public sealed class ProjectOptions
 
     /// <summary>When on, two projects of a tenant cannot share a name (compared ignoring case). Off (the default) allows it, as before.</summary>
     public bool RequireUniqueName { get; set; }
+
+    /// <summary>When on, what belongs to a project (risks, stakeholders, delay reasons, documents) can be changed only by the project's
+    /// manager or owner, someone holding Projects.ManageAll, or a member of its team (see <see cref="IProjectOwnershipAuthorizer"/>).
+    /// Off (the default) leaves it to the modules' permissions alone, as before.</summary>
+    public bool EnforceOwnership { get; set; }
 }

@@ -1,0 +1,68 @@
+using Nexus.ProjectManagement.Core.Permissions;
+using NexusCore.SharedKernel.Interfaces;
+using NexusCore.SharedKernel.Results;
+
+namespace Nexus.ProjectManagement.Core.Application;
+
+/// <summary>
+/// Who may change what belongs to a project (its risks, stakeholders, documents ...), beyond holding the module's permission.
+/// <see cref="CheckManageAsync"/>: the project's manager or owner, or someone holding <c>Projects.ManageAll</c> (the rule that
+/// already guards editing the project itself). <see cref="CheckContributeAsync"/>: those, and the members of the project's team.
+/// Both answer null when allowed and <see cref="ProjectErrors.Forbidden"/> when not, and answer null always while
+/// <see cref="ProjectOptions.EnforceOwnership"/> is off (the default), with no signed-in user (a background job), or for a project
+/// that does not exist (the caller answers "not found" itself).
+/// </summary>
+public interface IProjectOwnershipAuthorizer
+{
+    Task<Error?> CheckManageAsync(Guid projectId, CancellationToken cancellationToken);
+
+    Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken);
+}
+
+public sealed class ProjectOwnershipAuthorizer(
+    IProjectRepository projects,
+    ICurrentUserContext currentUser,
+    ProjectOptions? options = null,
+    IProjectMembershipReader? membership = null) : IProjectOwnershipAuthorizer
+{
+    public Task<Error?> CheckManageAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: false, cancellationToken);
+
+    public Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: true, cancellationToken);
+
+    private async Task<Error?> CheckAsync(Guid projectId, bool includeTeam, CancellationToken cancellationToken)
+    {
+        if (options?.EnforceOwnership != true || currentUser.UserId is not { } userId)
+        {
+            return null;
+        }
+
+        var project = await projects.GetByIdAsync(projectId, cancellationToken);
+        if (project is null)
+        {
+            return null;
+        }
+
+        if (userId == project.ManagerUserId || userId == project.OwnerUserId || currentUser.HasPermission(ProjectPermissions.ManageAll))
+        {
+            return null;
+        }
+
+        if (includeTeam && membership is not null
+            && (await membership.ListProjectIdsForUserAsync(project.TenantId, userId, cancellationToken)).Contains(projectId))
+        {
+            return null;
+        }
+
+        return ProjectErrors.Forbidden;
+    }
+}
+
+/// <summary>Lets a service hold the authorizer as optional: none means no rule.</summary>
+public static class ProjectOwnershipExtensions
+{
+    public static Task<Error?> ManageAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, CancellationToken cancellationToken) =>
+        authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckManageAsync(projectId, cancellationToken);
+
+    public static Task<Error?> ContributeAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, CancellationToken cancellationToken) =>
+        authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckContributeAsync(projectId, cancellationToken);
+}

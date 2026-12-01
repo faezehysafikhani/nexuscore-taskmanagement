@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Documents.Application.Dtos;
 using Nexus.ProjectManagement.Documents.Domain;
 using NexusCore.Application.Approvals;
@@ -13,7 +14,8 @@ public sealed class ProjectDocumentService(
     IDocumentsUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
     ICurrentUserContext currentUser,
-    IUploadPolicyReader uploadPolicy) : IProjectDocumentService
+    IUploadPolicyReader uploadPolicy,
+    IProjectOwnershipAuthorizer? ownership = null) : IProjectDocumentService
 {
     public async Task<Result<IReadOnlyList<ProjectDocumentDto>>> ListForProjectsAsync(ListProjectDocumentsForProjectsRequest request, CancellationToken cancellationToken)
     {
@@ -57,6 +59,11 @@ public sealed class ProjectDocumentService(
 
     public async Task<Result<ProjectDocumentDto>> UploadAsync(UploadProjectDocumentRequest request, Stream content, CancellationToken cancellationToken)
     {
+        if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ProjectDocumentDto>(denied);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result.Failure<ProjectDocumentDto>(Error.Validation("Description is required."));
@@ -90,6 +97,11 @@ public sealed class ProjectDocumentService(
         if (document is null)
         {
             return Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ProjectDocumentDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -133,6 +145,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure(Error.NotFound("Document not found."));
         }
 
+        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure(denied);
+        }
+
         // Every version's file goes with the document, not just the current one. The current
         // file is also the newest version's, so the keys are de-duplicated.
         var versions = await repository.ListVersionsAsync(id, cancellationToken);
@@ -171,6 +188,11 @@ public sealed class ProjectDocumentService(
         if (document is null)
         {
             return Result.Failure<ProjectDocumentVersionDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ProjectDocumentVersionDto>(denied);
         }
 
         // Approvers are reviewing the current file; swapping it underneath them would let an
@@ -248,6 +270,11 @@ public sealed class ProjectDocumentService(
         if (document is null)
         {
             return Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        {
+            return Result.Failure<ProjectDocumentDto>(denied);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.

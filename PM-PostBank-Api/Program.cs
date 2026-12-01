@@ -31,7 +31,7 @@ builder.Services.AddNexusPlatform(builder.Configuration, builder.Environment);
 builder.Services.AddNexusProjectManagement(builder.Configuration, pm =>
 {
     // PostBank's product rules; everything not set here keeps the module's own default.
-    pm.Project = o => { o.ValidateCharter = true; o.RequireUniqueName = true; };
+    pm.Project = o => { o.ValidateCharter = true; o.RequireUniqueName = true; o.EnforceOwnership = true; };
 
     // The UI keeps every occurrence of a repeating action inside one action (listed from its rule),
     // so completing one must not spawn a copy; and an action ends after it starts.
