@@ -1,4 +1,6 @@
 using Nexus.ProjectManagement.Contracts.Application.Dtos;
+using Nexus.ProjectManagement.Core.Application;
+using Nexus.ProjectManagement.Core.Application.Dtos;
 using Nexus.ProjectManagement.Contracts.Domain;
 using NexusCore.Application.Approvals;
 using NexusCore.SharedKernel.Results;
@@ -9,7 +11,9 @@ public sealed class ContractInvoiceService(
     IContractRepository repository,
     IContractsUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    ContractAccessGuard? access = null) : IContractInvoiceService
+    ContractAccessGuard? access = null,
+    IProjectProgressService? progress = null,
+    ContractsOptions? options = null) : IContractInvoiceService
 {
     public const string SubjectType = "ContractInvoice";
 
@@ -229,8 +233,29 @@ public sealed class ContractInvoiceService(
     {
         var addenda = await repository.ListAddendaAsync(contract.Id, cancellationToken);
         var invoices = (await repository.ListInvoicesAsync(contract.Id, cancellationToken)).Where(i => i.Id != excludeInvoiceId);
-        return amount > ContractCalculator.InvoiceableAmount(contract, addenda, invoices)
-            ? Error.Conflict("The invoice would take the total invoiced above the contract amount.")
+        var summary = ContractCalculator.Summarize(contract, addenda, invoices);
+        if (amount > summary.CurrentAmount - summary.ReservedAmount)
+        {
+            return Error.Conflict("The invoice would take the total invoiced above the contract amount.");
+        }
+
+        return await CheckWithinProgressAsync(contract, summary, amount, cancellationToken);
+    }
+
+    /// <summary>With <see cref="ContractsOptions.EnforceProgressLimit"/>: what is invoiced (every invoice not rejected, this one included)
+    /// may not exceed the contract's current amount times the project's actual progress.</summary>
+    private async Task<Error?> CheckWithinProgressAsync(Contract contract, ContractSummary summary, decimal amount, CancellationToken cancellationToken)
+    {
+        if (options?.EnforceProgressLimit != true || progress is null)
+        {
+            return null;
+        }
+
+        var result = await progress.GetAsync(contract.TenantId, new ProjectProgressRequest([contract.ProjectId]), cancellationToken);
+        var actual = result.IsSuccess ? result.Value!.FirstOrDefault(p => p.ProjectId == contract.ProjectId)?.ActualProgress ?? 0m : 0m;
+        var allowed = Math.Round(summary.CurrentAmount * Math.Clamp(actual, 0m, 100m) / 100m, 0);
+        return summary.ReservedAmount + amount > allowed
+            ? Error.Conflict($"مجموع صورت‌حساب‌ها نمی‌تواند از سهم پیشرفت پروژه ({actual:0.##}٪ از مبلغ قرارداد) بیشتر شود؛ سقف مجاز {allowed:N0} ریال است.")
             : null;
     }
 

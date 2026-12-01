@@ -28,6 +28,10 @@ public sealed class ContractsOptions
     /// <summary>When on (and an <see cref="IContractAccessPolicy"/> is registered), listing, reading and changing contracts, addenda and
     /// invoices is limited to who the project's access settings allow. Off (the default) leaves access to the permissions alone, as before.</summary>
     public bool EnforceAccessMatrix { get; set; }
+
+    /// <summary>Off by default. When on, an invoice (made, changed or sent for approval) may not take the total invoiced above the contract's
+    /// current amount times the project's actual progress.</summary>
+    public bool EnforceProgressLimit { get; set; }
 }
 
 /// <summary>Asks the access policy on behalf of the contract services; does nothing while the rule is off.</summary>
