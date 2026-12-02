@@ -62,3 +62,26 @@ public sealed record PortfolioOverviewDto(IReadOnlyList<PortfolioOverviewProject
 
 /// <summary>The number on the portfolio's menu item: approved projects the caller may see that are past their end date and not completed.</summary>
 public sealed record PortfolioCountsDto(int OverdueProjects);
+
+// ---------------------------------------------------------------------------------------------------- management dashboard
+// Each DTO holds only what its part of the dashboard draws; every number is computed here (by the database where it can be).
+
+/// <summary>The cards on top of the dashboard. <c>ActiveProjectsPercent</c> is the rounded share of active projects among all visible ones.</summary>
+public sealed record DashboardSummaryDto(int TotalProjects, int TotalActions, int ActiveProjects, int ActiveProjectsPercent, int OpenActions);
+
+/// <summary>One slice of the projects-by-status chart. <c>Status</c> is InProgress, Planning, Completed or OnHold (the chart's own categories).</summary>
+public sealed record DashboardStatusCountDto(string Status, int Count);
+
+/// <summary>The dashboard's charts (today the one chart: how the visible projects divide by work status).</summary>
+public sealed record DashboardChartsDto(IReadOnlyList<DashboardStatusCountDto> ProjectsByStatus);
+
+public sealed record DashboardAgendaProjectDto(
+    Guid Id, string Name, Nexus.ProjectManagement.Core.Domain.ProjectStatus Status, DateOnly? StartDate, DateOnly? EndDate);
+
+public sealed record DashboardAgendaActionDto(
+    Guid Id, string Title, Nexus.Actions.Domain.ActionStatus Status, DateOnly? StartDate, DateOnly? EndDate);
+
+/// <summary>What runs on one day: the projects and actions whose start-to-end span contains it (the panel beside the calendar).</summary>
+public sealed record DashboardDailyAgendaDto(
+    DateOnly Date, int ProjectCount, int ActionCount,
+    IReadOnlyList<DashboardAgendaProjectDto> Projects, IReadOnlyList<DashboardAgendaActionDto> Actions);

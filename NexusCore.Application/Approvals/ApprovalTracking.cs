@@ -33,6 +33,21 @@ public interface IApprovalTracker
     /// <summary>The newest approval of the subject (null when it has none).</summary>
     Task<ApprovalRunSnapshot?> GetLatestAsync(ApprovalSubject subject, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The newest approval of each of the subjects, by subject id, asked in one go (a missing or null entry: no approval). A tracker that
+    /// does not answer in bulk is asked one subject at a time, so older implementations keep working.
+    /// </summary>
+    async Task<IReadOnlyDictionary<Guid, ApprovalRunSnapshot?>> GetLatestForAsync(IReadOnlyCollection<ApprovalSubject> subjects, CancellationToken cancellationToken)
+    {
+        var answers = new Dictionary<Guid, ApprovalRunSnapshot?>();
+        foreach (var subject in subjects)
+        {
+            answers[subject.SubjectId] = await GetLatestAsync(subject, cancellationToken);
+        }
+
+        return answers;
+    }
+
     /// <summary>Closes any approval of the subject still in progress, so it leaves the approvers' inboxes. Returns how many.</summary>
     Task<int> WithdrawAsync(ApprovalSubject subject, CancellationToken cancellationToken);
 }

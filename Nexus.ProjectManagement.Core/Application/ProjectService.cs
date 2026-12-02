@@ -77,6 +77,54 @@ public sealed class ProjectService(
         return Result.Success(ToDto(project));
     }
 
+    public async Task<int> SyncApprovalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (approvalTracker is null || ids.Count == 0)
+        {
+            return 0;
+        }
+
+        var pending = (await repository.ListByIdsAsync(ids, cancellationToken))
+            .Where(project => project.ApprovalStatus == ApprovalStatus.PendingApproval)
+            .ToList();
+        if (pending.Count == 0)
+        {
+            return 0;
+        }
+
+        // One question for all of them, then the same rule as for a single project (SyncWithApprovalAsync), saved once.
+        var latest = await approvalTracker.GetLatestForAsync(pending.Select(SubjectOf).ToList(), cancellationToken);
+        var changed = 0;
+        foreach (var project in pending)
+        {
+            switch (latest.GetValueOrDefault(project.Id)?.State)
+            {
+                case ApprovalRunState.InProgress:
+                    break;
+                case ApprovalRunState.Approved:
+                    project.Approve();
+                    changed++;
+                    break;
+                case ApprovalRunState.Rejected:
+                    project.Reject();
+                    changed++;
+                    break;
+                default:
+                    // Withdrawn, or no approval at all: nothing is deciding it - it can be sent again.
+                    project.ResetApproval();
+                    changed++;
+                    break;
+            }
+        }
+
+        if (changed > 0)
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return changed;
+    }
+
     private async Task<bool> SyncWithApprovalAsync(Project project, CancellationToken cancellationToken)
     {
         if (project.ApprovalStatus != ApprovalStatus.PendingApproval || approvalTracker is null)

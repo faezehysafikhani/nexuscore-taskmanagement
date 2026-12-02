@@ -149,51 +149,43 @@ public sealed class PortfolioService(
     }
 
     // A project left "pending" while its approval was already decided (or withdrawn) is put right on read, the same repair a single
-    // project gets when it is read (IProjectService.SyncApprovalAsync). Only the visible projects still pending are looked at, so a
-    // list with nothing pending costs nothing extra. Returns the repaired states by project id.
+    // project gets when it is read (IProjectService.SyncApprovalAsync). Only the visible projects still pending are looked at - all of
+    // them in one go (their approvals are asked together, saved once), so a list with nothing pending costs nothing extra and one with
+    // many costs the same few queries. Returns the repaired states by project id.
     private async Task<Dictionary<Guid, (ApprovalStatus Approval, ProjectStatus Status)>> RepairStalePendingAsync(
         IEnumerable<Project> projects, CancellationToken cancellationToken)
     {
         var repaired = new Dictionary<Guid, (ApprovalStatus, ProjectStatus)>();
-        if (projectService is null)
+        var pending = projects.Where(project => project.ApprovalStatus == ApprovalStatus.PendingApproval).ToList();
+        if (projectService is null || pending.Count == 0)
         {
             return repaired;
         }
 
-        foreach (var project in projects.Where(p => p.ApprovalStatus == ApprovalStatus.PendingApproval))
+        // Taken first: the loaded projects are tracked, so the repair updates these very objects.
+        var before = pending.ToDictionary(project => project.Id, project => (project.ApprovalStatus, project.Status));
+        if (await projectService.SyncApprovalsAsync(before.Keys.ToList(), cancellationToken) == 0)
         {
-            var synced = await projectService.SyncApprovalAsync(project.Id, cancellationToken);
-            if (synced.IsSuccess && (synced.Value!.ApprovalStatus != project.ApprovalStatus || synced.Value.Status != project.Status))
+            return repaired;
+        }
+
+        foreach (var project in await projectRepository.ListByIdsAsync(before.Keys.ToList(), cancellationToken))
+        {
+            if ((project.ApprovalStatus, project.Status) != before[project.Id])
             {
-                repaired[project.Id] = (synced.Value.ApprovalStatus, synced.Value.Status);
+                repaired[project.Id] = (project.ApprovalStatus, project.Status);
             }
         }
 
         return repaired;
     }
 
-    // Besides what a user owns, manages or is responsible for, any installed visibility providers
-    // (team membership, organisation chart, pending approvals...) can show them more. Skipped for
-    // ViewAll, which already sees everything.
-    private async Task<VisibilityGrant> GetGrantAsync(PortfolioQuery query, CancellationToken cancellationToken)
-    {
-        if (query.ViewAll || visibilityProviders is null)
-        {
-            return VisibilityGrant.None;
-        }
+    // The visibility rule lives in PortfolioVisibility, shared with the dashboard.
+    private Task<VisibilityGrant> GetGrantAsync(PortfolioQuery query, CancellationToken cancellationToken) =>
+        PortfolioVisibility.GrantAsync(visibilityProviders, query, cancellationToken);
 
-        var grants = new List<VisibilityGrant>();
-        foreach (var provider in visibilityProviders)
-        {
-            grants.Add(await provider.GetGrantAsync(query.TenantId, query.CurrentUserId, cancellationToken));
-        }
-
-        return VisibilityGrant.Union(grants);
-    }
-
-    // Which ways of seeing other people's work are switched on; all of them when nothing says otherwise.
-    private async Task<VisibilityRules> GetRulesAsync(PortfolioQuery query, CancellationToken cancellationToken) =>
-        query.ViewAll || visibilityRules is null ? VisibilityRules.AllOn : await visibilityRules.GetAsync(query.TenantId, cancellationToken);
+    private Task<VisibilityRules> GetRulesAsync(PortfolioQuery query, CancellationToken cancellationToken) =>
+        PortfolioVisibility.RulesAsync(visibilityRules, query, cancellationToken);
 
     private static bool IsVisible(Project project, PortfolioQuery query, VisibilityGrant grant, VisibilityRules rules) =>
         query.ViewAll

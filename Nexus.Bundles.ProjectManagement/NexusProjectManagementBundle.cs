@@ -176,6 +176,7 @@ public static class NexusProjectManagementBundle
         app.MapProjectStrategyAlignmentEndpoints();
 
         app.MapPortfolioEndpoints();
+        app.MapPortfolioDashboardEndpoints();
         app.MapDashboardEndpoints();
         app.MapReportingAnalyticsEndpoints();
         return app;
@@ -215,6 +216,8 @@ public static class NexusProjectManagementBundle
         // EnsureCreated never adds a column or table to a schema that already exists: bring an older database up to date.
         await ActionsSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
         await ActionsPlanningSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
+        await ActionsDashboardIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
+        await ProjectDashboardIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ProjectManagementCoreDbContext>(), cancellationToken);
         await StrategySchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<StrategyManagementDbContext>(), cancellationToken);
         await WaterfallSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);
         await WaterfallPlanningSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);

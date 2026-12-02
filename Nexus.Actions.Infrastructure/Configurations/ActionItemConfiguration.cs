@@ -18,5 +18,7 @@ public sealed class ActionItemConfiguration : IEntityTypeConfiguration<ActionIte
 
         builder.HasIndex(x => x.TenantId);
         builder.HasIndex(x => x.ProjectId);
+        // The dashboard counts actions by status: this index answers it without reading the action rows.
+        builder.HasIndex(x => new { x.TenantId, x.Status });
     }
 }

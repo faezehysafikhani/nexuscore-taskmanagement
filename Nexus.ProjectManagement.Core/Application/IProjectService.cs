@@ -29,6 +29,21 @@ public interface IProjectService
     /// </summary>
     Task<Result<ProjectDto>> SyncApprovalAsync(Guid id, CancellationToken cancellationToken) => GetAsync(id, cancellationToken);
 
+    /// <summary>
+    /// <see cref="SyncApprovalAsync"/> for many projects at once (the lists and the dashboard): the pending ones among <paramref name="ids"/>
+    /// are loaded together, their approvals asked in one go, and the stale ones put right with one save. Returns how many changed.
+    /// (An implementation that does not do it in bulk asks one by one and reports every project as possibly changed.)
+    /// </summary>
+    async Task<int> SyncApprovalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        foreach (var id in ids)
+        {
+            await SyncApprovalAsync(id, cancellationToken);
+        }
+
+        return ids.Count;
+    }
+
     /// <summary>The projects of a tenant that use a work calendar, and how many of them are approved («تصمیم ۴»).</summary>
     Task<Result<CalendarUsageDto>> GetCalendarUsageAsync(Guid tenantId, Guid calendarId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

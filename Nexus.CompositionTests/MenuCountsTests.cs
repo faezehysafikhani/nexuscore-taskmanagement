@@ -309,7 +309,7 @@ public sealed class MenuCountsTests
         Assert.Equal(ApprovalStatus.Approved, rows[approved.Id].ApprovalStatus);
         Assert.Equal(3, tracker.Lookups); // only the pending ones are looked up
         Assert.Equal(ApprovalStatus.Approved, decided.ApprovalStatus); // and the repair is stored, as on a single read
-        Assert.True(saves.Count >= 2);
+        Assert.Equal(1, saves.Count); // all the repairs are saved together, not one save per project
     }
 
     [Fact]

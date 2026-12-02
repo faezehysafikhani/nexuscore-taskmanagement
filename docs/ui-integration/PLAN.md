@@ -180,3 +180,18 @@ Not added (deliberately, reported): **ownership-aware authorisation** (who may e
 
 Not added (deliberately): the portfolio dashboard's small count tiles stay presentation over the project list the backend already sent; AI features untouched.
 
+### Management dashboard (read side)
+
+The dashboard is served by three endpoints in `Nexus.Portfolio`, each one small answer computed by the database within the caller's
+visibility (the portfolio's rule, shared in `PortfolioVisibility`): `GET /api/project-management/dashboard/summary` (cards),
+`/charts` (projects by status) and `/daily-agenda?date=` (what runs on a day; newest 200 projects and 200 actions, with the true counts).
+
+| Where | What | Why |
+|---|---|---|
+| Core / Actions repositories | `CountByStatusAsync` (GROUP BY), `ListRunningOnAsync` (date filter + projection in SQL), `ListPendingIdsAsync`; scopes `ProjectVisibilityScope` / `ActionVisibilityScope` turn the portfolio's visibility rule into a SQL filter | The dashboard needs numbers and one day's rows, not every project and action |
+| Core / Workflow | `IProjectService.SyncApprovalsAsync`, `IApprovalTracker.GetLatestForAsync` (one query per kind of subject), `IProjectRepository.ListByIdsAsync` | A project left "pending" after its approval was decided is put right for all pending projects of a list in a few queries, not one check per project (the portfolio lists use it too) |
+| Indexes | `IX_Projects_TenantId_Status_ApprovalStatus`, `IX_Actions_TenantId_Status` (start-up helpers + `2026-12-02-add-dashboard-indexes.sql`) | The card counts read 1,419 / 5,314 pages; with the indexes 176 / 422 |
+
+The numbers keep the page's old rules: a project is active when it is approved and in progress or on hold; an action is open unless it is
+completed (a cancelled one counts as open, as before); the chart's "in progress" slice is the active projects.
+

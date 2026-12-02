@@ -25,5 +25,7 @@ public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
         builder.HasIndex(x => new { x.TenantId, x.Status });
         builder.HasIndex(x => new { x.TenantId, x.OrganizationUnitId });
         builder.HasIndex(x => new { x.TenantId, x.ManagerUserId });
+        // The dashboard counts projects by status and approval status: this index answers it without reading the project rows.
+        builder.HasIndex(x => new { x.TenantId, x.Status, x.ApprovalStatus });
     }
 }
