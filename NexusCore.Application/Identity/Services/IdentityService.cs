@@ -40,7 +40,8 @@ public sealed class IdentityService(
     IOptions<SignInSessionOptions>? sessionOptions = null,
     IPositionPermissionProvider? positionPermissions = null,
     IOptions<IdentitySeedOptions>? identityOptions = null,
-    RequestSessionSnapshot? requestSession = null) : IIdentityService
+    RequestSessionSnapshot? requestSession = null,
+    PermissionScopeMap? permissionScopes = null) : IIdentityService
 {
     private readonly ManagedPermissionOptions _managed = managedPermissionOptions.Value;
     private readonly SignInSessionOptions _session = sessionOptions?.Value ?? new SignInSessionOptions();
@@ -1066,8 +1067,9 @@ public sealed class IdentityService(
             .Where(grant => grant.Permission is null || _managed.IsManaged(grant.Permission))
             .Select(permission => permission.Permission?.Name ?? permission.PermissionId.ToString()).ToList());
 
-    private static PermissionDto ToPermissionDto(Permission permission) =>
-        new(permission.Id, permission.Name, permission.Module, permission.Description);
+    private PermissionDto ToPermissionDto(Permission permission) =>
+        new(permission.Id, permission.Name, permission.Module, permission.Description,
+            (permissionScopes?.Of(permission.Name) ?? PermissionScope.Global).ToString());
 
     private static TenantDto ToTenantDto(Tenant tenant) =>
         new(tenant.Id, tenant.Name, tenant.Slug, tenant.Description, tenant.IsActive);

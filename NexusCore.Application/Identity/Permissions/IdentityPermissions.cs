@@ -75,4 +75,17 @@ public static class IdentityPermissions
     ];
 }
 
-public sealed record PermissionDefinition(string Name, string Module, string Description);
+/// <summary>
+/// Where a permission is decided. <see cref="Global"/> (the default, and what every permission was before this
+/// existed) is held by a user or post for the whole organization and read from the signed-in user's grants.
+/// <see cref="Project"/> is decided per project, by the module that owns projects; hosts without such a module
+/// never see the difference. The scope is metadata of the catalogue only - it is not stored in the Permissions table.
+/// </summary>
+public enum PermissionScope
+{
+    Global = 0,
+    Project = 1
+}
+
+/// <param name="Scope">Optional and <see cref="PermissionScope.Global"/> by default, so every existing definition is unchanged.</param>
+public sealed record PermissionDefinition(string Name, string Module, string Description, PermissionScope Scope = PermissionScope.Global);
