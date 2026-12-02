@@ -14,6 +14,14 @@ public interface IRiskService
     Task<Result<RiskDto>> ChangeResponseStatusAsync(Guid id, ChangeRiskResponseStatusRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    /// <summary>
+    /// Moves a risk's response along for a report that was already allowed: made by someone permitted to report it, or verified by its
+    /// approver. Unlike <see cref="ChangeResponseStatusAsync"/> it does not ask for the per-project edit permission again, because
+    /// neither of them need hold it (the approver is not necessarily in the project at all).
+    /// </summary>
+    Task<Result<RiskDto>> ApplyVerifiedResponseStatusAsync(Guid id, ChangeRiskResponseStatusRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task<Result<RiskSettingsDto>> GetSettingsAsync(Guid projectId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 

@@ -23,7 +23,7 @@ public interface IProjectOwnershipAuthorizer
 
     /// <summary>
     /// Whether the signed-in user holds the project-scoped <paramref name="permission"/> in this project, as
-    /// <see cref="IProjectPermissionResolver"/> decides. Null when allowed and <see cref="ProjectErrors.Forbidden"/> when not.
+    /// <see cref="IProjectPermissionResolver"/> decides. Null when allowed and <see cref="ProjectErrors.PermissionDenied"/> when not.
     /// Always null while no resolver is registered, with no signed-in user (a background job), or for a project that does not
     /// exist (the caller answers "not found" itself). Independent of <see cref="ProjectOptions.EnforceOwnership"/>: once a
     /// resolver is installed it is the rule. The default answers null, so an implementation written before this existed is unchanged.
@@ -71,7 +71,7 @@ public sealed class ProjectOwnershipAuthorizer(
             return null;
         }
 
-        return await permissionResolver.HasAsync(projectId, permission, cancellationToken) ? null : ProjectErrors.Forbidden;
+        return await permissionResolver.HasAsync(projectId, permission, cancellationToken) ? null : ProjectErrors.PermissionDenied;
     }
 
     private async Task<Error?> CheckAsync(Guid projectId, bool includeTeam, CancellationToken cancellationToken)
@@ -113,6 +113,32 @@ public static class ProjectOwnershipExtensions
 
     public static Task<Error?> RequirePermissionAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, string permission, CancellationToken cancellationToken) =>
         authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckPermissionAsync(projectId, permission, cancellationToken);
+
+    /// <summary>
+    /// Of <paramref name="projectIds"/>, the projects in which the signed-in user holds the project-scoped <paramref name="permission"/>.
+    /// For a list that spans projects: what the person may not see is left out rather than failing the whole request. With no
+    /// authorizer (or no resolver, or a background job) every project is kept, as before.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>> FilterPermittedAsync(
+        this IProjectOwnershipAuthorizer? authorizer, IEnumerable<Guid> projectIds, string permission, CancellationToken cancellationToken)
+    {
+        var all = projectIds.ToList();
+        if (authorizer is null)
+        {
+            return all;
+        }
+
+        var permitted = new List<Guid>(all.Count);
+        foreach (var projectId in all)
+        {
+            if (await authorizer.CheckPermissionAsync(projectId, permission, cancellationToken) is null)
+            {
+                permitted.Add(projectId);
+            }
+        }
+
+        return permitted;
+    }
 
     public static Task<Error?> ResponsibleAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, Guid? userId, CancellationToken cancellationToken) =>
         authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckResponsibleAsync(projectId, userId, cancellationToken);

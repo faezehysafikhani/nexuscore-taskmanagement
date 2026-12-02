@@ -2,6 +2,7 @@ using Nexus.ProjectManagement.Core.Application;
 using System.Text.Json;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Domain;
+using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Approvals;
 using NexusCore.SharedKernel.Results;
 
@@ -25,6 +26,11 @@ public sealed class RiskService(
 
     public async Task<Result<IReadOnlyList<RiskDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<RiskDto>>(notAllowed);
+        }
+
         var risks = await repository.ListByProjectAsync(projectId, cancellationToken);
         var settings = await SettingsForAsync([projectId], cancellationToken);
         return Result.Success<IReadOnlyList<RiskDto>>(risks.Select(risk => ToDto(risk, settings)).ToList());
@@ -32,7 +38,8 @@ public sealed class RiskService(
 
     public async Task<Result<IReadOnlyList<RiskDto>>> ListForProjectsAsync(ListRisksForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose risks the person may see; the others are left out rather than failing the list.
+        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<RiskDto>>([]);
@@ -45,6 +52,11 @@ public sealed class RiskService(
 
     public async Task<Result<RiskMatrixDto>> GetMatrixAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskMatrixDto>(notAllowed);
+        }
+
         var risks = await repository.ListByProjectAsync(projectId, cancellationToken);
 
         var cells = risks
@@ -61,13 +73,26 @@ public sealed class RiskService(
     public async Task<Result<RiskDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var risk = await repository.GetByIdAsync(id, cancellationToken);
-        return risk is null
-            ? Result.Failure<RiskDto>(Error.NotFound("Risk not found."))
-            : Result.Success(ToDto(risk, await SettingsForAsync([risk.ProjectId], cancellationToken)));
+        if (risk is null)
+        {
+            return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(risk, await SettingsForAsync([risk.ProjectId], cancellationToken)));
     }
 
     public async Task<Result<RiskDto>> CreateAsync(CreateRiskRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(request.ProjectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskDto>(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<RiskDto>(denied);
@@ -99,6 +124,11 @@ public sealed class RiskService(
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
@@ -137,6 +167,11 @@ public sealed class RiskService(
             return Result.Failure(Error.NotFound("Risk not found."));
         }
 
+        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -160,6 +195,11 @@ public sealed class RiskService(
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
@@ -190,12 +230,24 @@ public sealed class RiskService(
         return Result.Success(ToDto(risk, await SettingsForAsync([risk.ProjectId], cancellationToken)));
     }
 
-    public async Task<Result<RiskDto>> ChangeResponseStatusAsync(Guid id, ChangeRiskResponseStatusRequest request, CancellationToken cancellationToken)
+    public Task<Result<RiskDto>> ChangeResponseStatusAsync(Guid id, ChangeRiskResponseStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeResponseStatusCoreAsync(id, request, askPermission: true, cancellationToken);
+
+    public Task<Result<RiskDto>> ApplyVerifiedResponseStatusAsync(Guid id, ChangeRiskResponseStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeResponseStatusCoreAsync(id, request, askPermission: false, cancellationToken);
+
+    private async Task<Result<RiskDto>> ChangeResponseStatusCoreAsync(Guid id, ChangeRiskResponseStatusRequest request, bool askPermission, CancellationToken cancellationToken)
     {
         var risk = await repository.GetByIdAsync(id, cancellationToken);
         if (risk is null)
         {
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
+        }
+
+        if (askPermission
+            && await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
@@ -222,19 +274,29 @@ public sealed class RiskService(
 
     public async Task<Result<RiskSettingsDto>> GetSettingsAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskSettingsDto>(notAllowed);
+        }
+
         var all = await GetSettingsForProjectsAsync(new RiskSettingsForProjectsRequest([projectId]), cancellationToken);
         return all.IsFailure ? Result.Failure<RiskSettingsDto>(all.Error) : Result.Success(all.Value!.Single());
     }
 
     public async Task<Result<IReadOnlyList<RiskSettingsDto>>> GetSettingsForProjectsAsync(RiskSettingsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
         var stored = await SettingsForAsync(ids, cancellationToken);
         return Result.Success<IReadOnlyList<RiskSettingsDto>>(ids.Select(id => SettingsDtoOf(id, stored.GetValueOrDefault(id))).ToList());
     }
 
     public async Task<Result<RiskSettingsDto>> SaveSettingsAsync(SaveRiskSettingsRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(request.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<RiskSettingsDto>(notAllowed);
+        }
+
         if (await ownership.ManageAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<RiskSettingsDto>(denied);

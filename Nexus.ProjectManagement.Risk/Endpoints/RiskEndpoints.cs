@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.RiskManagement.Application;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.RiskManagement.Endpoints;
 
@@ -74,8 +76,14 @@ public static class RiskEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(RiskPermissions.Submit);
 
-        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IRiskAnalyzer? analyzer, CancellationToken cancellationToken) =>
+        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IRiskAnalyzer? analyzer, [FromServices] IProjectOwnershipAuthorizer? ownership, CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own, so the per-project permission is asked here.
+                if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (analyzer is null)
                 {
                     return Results.Problem("AI risk analysis is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);

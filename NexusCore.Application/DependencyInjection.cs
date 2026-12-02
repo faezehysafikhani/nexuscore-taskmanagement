@@ -49,6 +49,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IUserPresenceTracker, InMemoryUserPresenceTracker>();
         services.AddScoped<IUserPresenceService, UserPresenceService>();
         services.AddSingleton<IPermissionCatalog, IdentityPermissionCatalog>();
+        services.EnsureActivePermissionScopes();
         services.AddSingleton<PermissionScopeMap>();
         return services;
     }

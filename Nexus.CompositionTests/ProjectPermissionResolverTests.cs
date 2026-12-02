@@ -67,7 +67,7 @@ public sealed class ProjectPermissionResolverTests
         var user = Guid.NewGuid();
 
         Assert.Null(await Authorizer(project, user, new Resolver(true)).CheckPermissionAsync(project.Id, Permission, default));
-        Assert.Equal(ProjectErrors.Forbidden, await Authorizer(project, user, new Resolver(false)).CheckPermissionAsync(project.Id, Permission, default));
+        Assert.Equal(ProjectErrors.PermissionDenied, await Authorizer(project, user, new Resolver(false)).CheckPermissionAsync(project.Id, Permission, default));
     }
 
     [Fact]
@@ -106,8 +106,8 @@ public sealed class ProjectPermissionResolverTests
         var project = NewProject();
         var user = Guid.NewGuid();
 
-        Assert.Equal(ProjectErrors.Forbidden, await Authorizer(project, user, new Resolver(false), enforceOwnership: false).CheckPermissionAsync(project.Id, Permission, default));
-        Assert.Equal(ProjectErrors.Forbidden, await Authorizer(project, user, new Resolver(false), enforceOwnership: true).CheckPermissionAsync(project.Id, Permission, default));
+        Assert.Equal(ProjectErrors.PermissionDenied, await Authorizer(project, user, new Resolver(false), enforceOwnership: false).CheckPermissionAsync(project.Id, Permission, default));
+        Assert.Equal(ProjectErrors.PermissionDenied, await Authorizer(project, user, new Resolver(false), enforceOwnership: true).CheckPermissionAsync(project.Id, Permission, default));
     }
 
     [Fact]

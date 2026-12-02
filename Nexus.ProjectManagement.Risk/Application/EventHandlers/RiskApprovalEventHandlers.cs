@@ -65,7 +65,8 @@ public sealed class RiskResponseApprovalGrantedHandler(
 
         submission.Approve();
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await risks.ChangeResponseStatusAsync(submission.RiskId, new Dtos.ChangeRiskResponseStatusRequest(submission.SubmittedStatus), cancellationToken);
+        // The approver decides this report; they are not necessarily in the project, so the per-project edit permission is not asked.
+        await risks.ApplyVerifiedResponseStatusAsync(submission.RiskId, new Dtos.ChangeRiskResponseStatusRequest(submission.SubmittedStatus), cancellationToken);
     }
 }
 

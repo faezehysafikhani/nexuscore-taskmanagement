@@ -21,6 +21,8 @@ public static class DependencyInjection
             return services;
         }
 
+        // From here on the per-project permissions modules declare are decided per project in this host.
+        services.ActivatePermissionScope(PermissionScope.Project);
         services.AddSingleton<IPermissionCatalog, ProjectAccessPermissionCatalog>();
         services.AddSingleton<ProjectScopedPermissions>();
         services.AddScoped<IProjectPermissionResolver, ProjectPermissionResolver>();
