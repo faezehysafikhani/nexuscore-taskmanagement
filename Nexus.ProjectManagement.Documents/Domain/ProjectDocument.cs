@@ -70,7 +70,12 @@ public sealed class ProjectDocument : AuditableEntity<Guid>
         ContentType = contentType;
         SizeBytes = sizeBytes;
         CurrentVersion++;
-        ApprovalStatus = ApprovalStatus.NotSubmitted;
+        // A document with its approvers keeps waiting: they decide on the file as it now stands (the history keeps every version).
+        // Any other status goes back to unsubmitted, so a changed file never inherits an earlier approval.
+        if (ApprovalStatus != ApprovalStatus.PendingApproval)
+        {
+            ApprovalStatus = ApprovalStatus.NotSubmitted;
+        }
     }
 
     public void MarkPendingApproval() => ApprovalStatus = ApprovalStatus.PendingApproval;

@@ -195,13 +195,8 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentVersionDto>(denied);
         }
 
-        // Approvers are reviewing the current file; swapping it underneath them would let an
-        // unreviewed file inherit the approval.
-        if (document.ApprovalStatus == ApprovalStatus.PendingApproval)
-        {
-            return Result.Failure<ProjectDocumentVersionDto>(Error.Conflict("A document that is pending approval cannot receive a new version."));
-        }
-
+        // A document pending approval may still receive a new version (the one explicit exception to the pending lock): it stays
+        // pending and the approvers decide on the newest file.
         if (string.IsNullOrWhiteSpace(request.FileName))
         {
             return Result.Failure<ProjectDocumentVersionDto>(Error.Validation("File name is required."));

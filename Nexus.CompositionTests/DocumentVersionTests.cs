@@ -213,19 +213,19 @@ public sealed class DocumentVersionTests
     }
 
     [Fact]
-    public async Task ADocumentPendingApproval_RefusesANewVersion_AndStoresNothing()
+    public async Task ADocumentPendingApproval_StillReceivesANewVersion_AndStaysPending()
     {
         var fixture = Build(ApprovalRequestOutcome.Submitted);
         var id = await UploadAsync(fixture);
         await fixture.Service.SubmitForApprovalAsync(id, default);
-        var filesBefore = fixture.Storage.Files.Count;
 
         var result = await fixture.Service.UploadVersionAsync(id, NextVersion(), Bytes("new"), default);
 
-        Assert.Equal("conflict", result.Error.Code);
-        Assert.Equal(filesBefore, fixture.Storage.Files.Count);
-        Assert.Single(fixture.Repository.Versions);
-        Assert.Equal(1, (await fixture.Service.GetAsync(id, default)).Value!.CurrentVersion);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, fixture.Repository.Versions.Count);
+        var document = (await fixture.Service.GetAsync(id, default)).Value!;
+        Assert.Equal(2, document.CurrentVersion);
+        Assert.Equal(ApprovalStatus.PendingApproval, document.ApprovalStatus);
     }
 
     [Fact]
