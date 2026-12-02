@@ -92,12 +92,13 @@ public sealed class ProjectPermissionResolverTests
     }
 
     [Fact]
-    public async Task AProjectThatDoesNotExist_IsLeftToTheCaller_AndTheResolverIsNotAsked()
+    public async Task AProjectThatDoesNotExistOrCannotBeSeen_IsRefused_NotLeftOpen()
     {
         var resolver = new Resolver(false);
+        var unknown = Guid.NewGuid();
 
-        Assert.Null(await Authorizer(NewProject(), Guid.NewGuid(), resolver).CheckPermissionAsync(Guid.NewGuid(), Permission, default));
-        Assert.Empty(resolver.Asked);
+        Assert.Equal(ProjectErrors.PermissionDenied, await Authorizer(NewProject(), Guid.NewGuid(), resolver).CheckPermissionAsync(unknown, Permission, default));
+        Assert.Equal([(unknown, Permission)], resolver.Asked);
     }
 
     [Fact]

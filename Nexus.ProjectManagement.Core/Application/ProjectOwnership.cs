@@ -24,8 +24,10 @@ public interface IProjectOwnershipAuthorizer
     /// <summary>
     /// Whether the signed-in user holds the project-scoped <paramref name="permission"/> in this project, as
     /// <see cref="IProjectPermissionResolver"/> decides. Null when allowed and <see cref="ProjectErrors.PermissionDenied"/> when not.
-    /// Always null while no resolver is registered, with no signed-in user (a background job), or for a project that does not
-    /// exist (the caller answers "not found" itself). Independent of <see cref="ProjectOptions.EnforceOwnership"/>: once a
+    /// Always null while no resolver is registered or with no signed-in user (a background job). Once a resolver is registered a
+    /// project that does not exist, or that the person cannot see, is refused like any other project they hold nothing in: the check
+    /// must fail closed, because the permission policy of such an endpoint does not look at the user's own grants.
+    /// Independent of <see cref="ProjectOptions.EnforceOwnership"/>: once a
     /// resolver is installed it is the rule. The default answers null, so an implementation written before this existed is unchanged.
     /// </summary>
     Task<Error?> CheckPermissionAsync(Guid projectId, string permission, CancellationToken cancellationToken) => Task.FromResult<Error?>(null);
@@ -66,11 +68,8 @@ public sealed class ProjectOwnershipAuthorizer(
             return null;
         }
 
-        if (await projects.GetByIdAsync(projectId, cancellationToken) is null)
-        {
-            return null;
-        }
-
+        // A project that does not exist - or that the person cannot see, such as another organization's - is a project they hold
+        // nothing in: the resolver answers no for it. Allowing it here would let anyone signed in reach what they cannot even see.
         return await permissionResolver.HasAsync(projectId, permission, cancellationToken) ? null : ProjectErrors.PermissionDenied;
     }
 
