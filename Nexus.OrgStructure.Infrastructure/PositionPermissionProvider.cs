@@ -15,8 +15,31 @@ public sealed class PositionPermissionProvider(OrgStructureDbContext dbContext, 
     public Task<IReadOnlyList<string>> GetPermissionNamesAsync(Guid userId, CancellationToken cancellationToken) =>
         GetPermissionNamesAsync(userId, null, cancellationToken);
 
-    public async Task<IReadOnlyList<string>> GetPermissionNamesAsync(Guid userId, IReadOnlyCollection<Guid>? onlyPosts, CancellationToken cancellationToken) =>
-        (await GrantsAsync(userId, onlyPosts, cancellationToken)).Select(grant => grant.Name).Distinct(StringComparer.Ordinal).ToList();
+    /// <summary>
+    /// Asked on every authenticated request, so it is the short path: the posts that count (held now, plus stood in for) are decided
+    /// by the same rules as <see cref="GrantsAsync"/>, but the names are read in ONE statement and no titles or labels are fetched
+    /// (only the "who granted this" screen needs those). A user with no post costs one query.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetPermissionNamesAsync(Guid userId, IReadOnlyCollection<Guid>? onlyPosts, CancellationToken cancellationToken)
+    {
+        var (heldPosts, standingForPosts) = await CountingPostsAsync(userId, onlyPosts, cancellationToken);
+        var postIds = heldPosts.Concat(standingForPosts).ToList();
+        if (postIds.Count == 0)
+        {
+            return [];
+        }
+
+        // Only an active position's posts count, and a position's permission only for the company the post is in while the
+        // position is still for that company (a leftover row never counts).
+        var posts = dbContext.UnitPositions.IgnoreQueryFilters().Where(x => postIds.Contains(x.Id))
+            .Join(dbContext.Positions.IgnoreQueryFilters().Where(p => p.IsActive), x => x.PositionId, p => p.Id, (x, p) => x);
+        var byPosition = posts.Join(
+                dbContext.PositionPermissions.IgnoreQueryFilters()
+                    .Where(pp => dbContext.PositionCompanies.IgnoreQueryFilters().Any(link => link.PositionId == pp.PositionId && link.CompanyId == pp.CompanyId)),
+                x => new { x.PositionId, x.CompanyId }, pp => new { pp.PositionId, pp.CompanyId }, (x, pp) => pp.PermissionName);
+        var byPost = posts.Join(dbContext.UnitPositionPermissions.IgnoreQueryFilters(), x => x.Id, up => up.UnitPositionId, (x, up) => up.PermissionName);
+        return await byPosition.Concat(byPost).Distinct().ToListAsync(cancellationToken);
+    }
 
     public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetGrantingPositionsAsync(Guid userId, CancellationToken cancellationToken) =>
         (await GrantsAsync(userId, null, cancellationToken))
@@ -25,7 +48,8 @@ public sealed class PositionPermissionProvider(OrgStructureDbContext dbContext, 
 
     private sealed record Grant(string Name, string Label);
 
-    private async Task<List<Grant>> GrantsAsync(Guid userId, IReadOnlyCollection<Guid>? onlyPosts, CancellationToken cancellationToken)
+    /// <summary>The posts whose permissions count now: those held, and those stood in for (by the rules in the class summary).</summary>
+    private async Task<(List<Guid> Held, List<Guid> StandingFor)> CountingPostsAsync(Guid userId, IReadOnlyCollection<Guid>? onlyPosts, CancellationToken cancellationToken)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow();
 
@@ -37,7 +61,7 @@ public sealed class PositionPermissionProvider(OrgStructureDbContext dbContext, 
             .ToListAsync(cancellationToken);
         if (held.Count == 0)
         {
-            return [];
+            return ([], []);
         }
 
         // Working as one post (or one unit's posts): only those count, and only the stand-ins they carry. A choice
@@ -48,7 +72,7 @@ public sealed class PositionPermissionProvider(OrgStructureDbContext dbContext, 
         }
 
         // Posts stood in for: a dated stand-in in its time, an undated one while the vacant post has no holder.
-        var standIns = await dbContext.PostActings.IgnoreQueryFilters()
+        var standIns = await dbContext.PostActings.IgnoreQueryFilters().AsNoTracking()
             .Where(x => held.Contains(x.ActingPostId))
             .ToListAsync(cancellationToken);
         var undated = standIns.Where(x => !x.IsDated).Select(x => x.VacantPostId).Distinct().ToList();
@@ -66,7 +90,18 @@ public sealed class PositionPermissionProvider(OrgStructureDbContext dbContext, 
             .Except(held)
             .ToList();
 
+        return (held, standingFor);
+    }
+
+    private async Task<List<Grant>> GrantsAsync(Guid userId, IReadOnlyCollection<Guid>? onlyPosts, CancellationToken cancellationToken)
+    {
+        var (held, standingFor) = await CountingPostsAsync(userId, onlyPosts, cancellationToken);
         var postIds = held.Concat(standingFor).ToList();
+        if (postIds.Count == 0)
+        {
+            return [];
+        }
+
         var posts = await dbContext.UnitPositions.IgnoreQueryFilters()
             .Where(x => postIds.Contains(x.Id))
             .Join(dbContext.Positions.IgnoreQueryFilters().Where(p => p.IsActive), x => x.PositionId, p => p.Id,

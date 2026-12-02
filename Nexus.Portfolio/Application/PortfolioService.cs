@@ -93,36 +93,36 @@ public sealed class PortfolioService(
 
     public async Task<Result<PortfolioOverviewDto>> GetOverviewAsync(PortfolioQuery query, CancellationToken cancellationToken)
     {
-        var grant = await GetGrantAsync(query, cancellationToken);
-        var rules = await GetRulesAsync(query, cancellationToken);
-        var page = await projectRepository.ListAsync(
-            new ListProjectsRequest(query.TenantId, PageNumber: 1, PageSize: 1000), cancellationToken);
-        var teamProjects = membershipReader is null
-            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
-            : await membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
+        // What the user may see is decided by the database (the scope), and only the columns the list prints come back, not tracked:
+        // the page used to cost every project's long texts and every action of the organization loaded and tracked, then filtered here.
+        var (projectScope, actionScope) = await PortfolioVisibility.ScopesAsync(visibilityProviders, visibilityRules, query, cancellationToken);
+        var projectRows = projectRepository.ListOverviewAsync(projectScope, cancellationToken);
+        var actionRows = actionRepository.ListOverviewAsync(actionScope, cancellationToken);
+        var teamRows = membershipReader is null
+            ? Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>())
+            : membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
+        await Task.WhenAll(projectRows, actionRows, teamRows);
 
-        var visible = page.Items
-            .Where(project => project.Status != ProjectStatus.Archived)
-            .Where(project => IsVisible(project, query, grant, rules))
-            .OrderByDescending(project => project.CreatedAtUtc)
+        // A project left "pending" while its approval was already decided is put right on read (all of them in one go), and the
+        // list is then read again so it shows the repaired state. Nothing pending (the usual case) costs nothing extra.
+        var rows = projectRows.Result;
+        var pending = rows.Where(row => row.ApprovalStatus == ApprovalStatus.PendingApproval).Select(row => row.Id).ToList();
+        if (projectService is not null && pending.Count > 0 && await projectService.SyncApprovalsAsync(pending, cancellationToken) > 0)
+        {
+            rows = await projectRepository.ListOverviewAsync(projectScope, cancellationToken);
+        }
+
+        var teamProjects = teamRows.Result;
+        var projects = rows
+            .Select(row => new PortfolioOverviewProject(
+                row.Id, row.Name, row.Code, row.Type, row.Status, row.ApprovalStatus,
+                row.StartDate, row.EndDate, row.OrganizationUnitId, row.ManagerUserId, row.OwnerUserId,
+                teamProjects.Contains(row.Id)))
             .ToList();
-        var repaired = await RepairStalePendingAsync(visible, cancellationToken);
 
-        var projects = visible
-            .Select(project =>
-            {
-                var (approval, status) = repaired.TryGetValue(project.Id, out var fixedState) ? fixedState : (project.ApprovalStatus, project.Status);
-                return new PortfolioOverviewProject(
-                    project.Id, project.Name, project.Code, project.Type, status, approval,
-                    project.StartDate, project.EndDate, project.OrganizationUnitId, project.ManagerUserId, project.OwnerUserId,
-                    teamProjects.Contains(project.Id));
-            })
-            .ToList();
-
-        var actions = (await actionRepository.ListAsync(query.TenantId, projectId: null, cancellationToken))
-            .Where(action => IsActionVisible(action, query, grant, rules))
-            .Select(action => new PortfolioOverviewAction(
-                action.Id, action.Title, action.Status, action.StartDate, action.EndDate, action.OrganizationUnitId, action.ResponsibleUserId))
+        var actions = actionRows.Result
+            .Select(row => new PortfolioOverviewAction(
+                row.Id, row.Title, row.Status, row.StartDate, row.EndDate, row.OrganizationUnitId, row.ResponsibleUserId))
             .ToList();
 
         // The words the page prints for the unit and the person of each row, so it needs neither the unit tree nor the user list.
@@ -149,55 +149,18 @@ public sealed class PortfolioService(
 
     public async Task<Result<PortfolioCountsDto>> GetCountsAsync(PortfolioQuery query, DateOnly today, CancellationToken cancellationToken)
     {
-        var grant = await GetGrantAsync(query, cancellationToken);
-        var rules = await GetRulesAsync(query, cancellationToken);
-        var page = await projectRepository.ListAsync(
-            new ListProjectsRequest(query.TenantId, PageNumber: 1, PageSize: 1000), cancellationToken);
-
-        var visible = page.Items.Where(project => IsVisible(project, query, grant, rules)).ToList();
-        var repaired = await RepairStalePendingAsync(visible, cancellationToken);
-
-        var overdue = visible.Count(project =>
+        // Counted by the database: no project is loaded. A visible project still "pending" after its approval was decided is put right first.
+        var (projectScope, _) = await PortfolioVisibility.ScopesAsync(visibilityProviders, visibilityRules, query, cancellationToken);
+        if (projectService is not null)
         {
-            var (approval, status) = repaired.TryGetValue(project.Id, out var fixedState) ? fixedState : (project.ApprovalStatus, project.Status);
-            return approval == ApprovalStatus.Approved
-                && status is not (ProjectStatus.Completed or ProjectStatus.Archived)
-                && project.EndDate < today;
-        });
-
-        return Result.Success(new PortfolioCountsDto(overdue));
-    }
-
-    // A project left "pending" while its approval was already decided (or withdrawn) is put right on read, the same repair a single
-    // project gets when it is read (IProjectService.SyncApprovalAsync). Only the visible projects still pending are looked at - all of
-    // them in one go (their approvals are asked together, saved once), so a list with nothing pending costs nothing extra and one with
-    // many costs the same few queries. Returns the repaired states by project id.
-    private async Task<Dictionary<Guid, (ApprovalStatus Approval, ProjectStatus Status)>> RepairStalePendingAsync(
-        IEnumerable<Project> projects, CancellationToken cancellationToken)
-    {
-        var repaired = new Dictionary<Guid, (ApprovalStatus, ProjectStatus)>();
-        var pending = projects.Where(project => project.ApprovalStatus == ApprovalStatus.PendingApproval).ToList();
-        if (projectService is null || pending.Count == 0)
-        {
-            return repaired;
-        }
-
-        // Taken first: the loaded projects are tracked, so the repair updates these very objects.
-        var before = pending.ToDictionary(project => project.Id, project => (project.ApprovalStatus, project.Status));
-        if (await projectService.SyncApprovalsAsync(before.Keys.ToList(), cancellationToken) == 0)
-        {
-            return repaired;
-        }
-
-        foreach (var project in await projectRepository.ListByIdsAsync(before.Keys.ToList(), cancellationToken))
-        {
-            if ((project.ApprovalStatus, project.Status) != before[project.Id])
+            var pending = await projectRepository.ListPendingIdsAsync(projectScope, cancellationToken);
+            if (pending.Count > 0)
             {
-                repaired[project.Id] = (project.ApprovalStatus, project.Status);
+                await projectService.SyncApprovalsAsync(pending, cancellationToken);
             }
         }
 
-        return repaired;
+        return Result.Success(new PortfolioCountsDto(await projectRepository.CountOverdueAsync(projectScope, today, cancellationToken)));
     }
 
     // The visibility rule lives in PortfolioVisibility, shared with the dashboard.

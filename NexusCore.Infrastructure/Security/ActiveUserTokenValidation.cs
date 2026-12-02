@@ -49,11 +49,11 @@ internal sealed class ActiveUserTokenValidation : IPostConfigureOptions<JwtBeare
                 return;
             }
 
-            await RefreshPermissionsAsync(context.Principal!, repository, context.HttpContext.RequestAborted);
+            await RefreshPermissionsAsync(context.Principal!, repository, context.HttpContext.RequestAborted, services.GetService<RequestSessionSnapshot>());
         };
     }
 
-    internal static async Task RefreshPermissionsAsync(ClaimsPrincipal principal, IIdentityRepository repository, CancellationToken cancellationToken)
+    internal static async Task RefreshPermissionsAsync(ClaimsPrincipal principal, IIdentityRepository repository, CancellationToken cancellationToken, RequestSessionSnapshot? snapshot = null)
     {
         if (principal.Identity is not ClaimsIdentity identity || !Guid.TryParse(SubjectOf(principal), out var userId))
         {
@@ -61,6 +61,8 @@ internal sealed class ActiveUserTokenValidation : IPostConfigureOptions<JwtBeare
         }
 
         var current = await repository.GetUserPermissionNamesAsync(userId, cancellationToken);
+        // Kept for the rest of this request: /auth/me answers with the very list the check just computed instead of computing it again.
+        snapshot?.SetPermissions(userId, current);
         foreach (var stale in identity.FindAll(PermissionClaim).ToList())
         {
             identity.RemoveClaim(stale);
@@ -105,9 +107,24 @@ internal sealed class ActiveUserTokenValidation : IPostConfigureOptions<JwtBeare
             // Polling (unread counts, notifications, sessions/current...) says X-Background-Request:
             // it is checked but never counts as the user being there, whatever else it carries.
             var activity = http.Request.Headers.ContainsKey(ActivityHeader) && !http.Request.Headers.ContainsKey(BackgroundHeader);
-            await sessions.TouchAsync(sessionId, now, activity, http.Connection.RemoteIpAddress?.ToString(), 
-                // 30 s normally; a quarter of a very short idle timeout (development), so it stays accurate.
-                TimeSpan.FromSeconds(Math.Min(SessionService.TouchInterval.TotalSeconds, Math.Max(1, state.IdleTimeoutSeconds / 4.0))), cancellationToken);
+            // 30 s normally; a quarter of a very short idle timeout (development), so it stays accurate.
+            var interval = TimeSpan.FromSeconds(Math.Min(SessionService.TouchInterval.TotalSeconds, Math.Max(1, state.IdleTimeoutSeconds / 4.0)));
+            // The read above already says whether a write is due: inside the interval nothing is sent (it used to be an UPDATE that
+            // matched no row, on every request). Outside it the repository's conditional UPDATE decides, as before.
+            if (state.TouchIsDue(activity, now - interval))
+            {
+                await sessions.TouchAsync(sessionId, now, activity, http.Connection.RemoteIpAddress?.ToString(), interval, cancellationToken);
+                if (activity && state.LastActivityAtUtc < now - interval)
+                {
+                    state = state with { LastActivityAtUtc = now, LastSeenAtUtc = now };
+                }
+                else if (!activity)
+                {
+                    state = state with { LastSeenAtUtc = now };
+                }
+            }
+
+            http.RequestServices.GetService<RequestSessionSnapshot>()?.Set(userId, sessionId, state);
         }
 
         return failure;

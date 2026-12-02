@@ -120,6 +120,21 @@ public sealed class ProjectRepository(ProjectManagementCoreDbContext dbContext, 
         return new ProjectsOnDay(newest, total);
     }
 
+    public async Task<IReadOnlyList<ProjectOverviewRow>> ListOverviewAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
+        // Put in order here: a plain in-memory sort of the lines is cheap, and it keeps the statement free of an ORDER BY on a
+        // DateTimeOffset (which not every database can do).
+        (await Visible(scope)
+            .Select(project => new ProjectOverviewRow(
+                project.Id, project.Name, project.Code, project.Type, project.Status, project.ApprovalStatus,
+                project.StartDate, project.EndDate, project.OrganizationUnitId, project.ManagerUserId, project.OwnerUserId, project.CreatedAtUtc))
+            .ToListAsync(cancellationToken))
+        .OrderByDescending(row => row.CreatedAtUtc).ToList();
+
+    public Task<int> CountOverdueAsync(ProjectVisibilityScope scope, DateOnly today, CancellationToken cancellationToken) =>
+        Visible(scope).CountAsync(project => project.ApprovalStatus == ApprovalStatus.Approved
+            && project.Status != ProjectStatus.Completed && project.Status != ProjectStatus.Archived
+            && project.EndDate < today, cancellationToken);
+
     public async Task<IReadOnlyList<Guid>> ListPendingIdsAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
         await Visible(scope)
             .Where(project => project.ApprovalStatus == ApprovalStatus.PendingApproval)

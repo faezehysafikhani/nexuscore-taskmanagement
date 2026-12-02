@@ -32,6 +32,14 @@ public interface IProjectRepository
     Task<ProjectsOnDay> ListRunningOnAsync(ProjectVisibilityScope scope, DateOnly day, int take, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This project repository cannot list the projects of a day.");
 
+    /// <summary>The projects the scope sees (archived ones left out) as list lines, newest first - projected and not tracked by the database layer.</summary>
+    Task<IReadOnlyList<ProjectOverviewRow>> ListOverviewAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This project repository cannot list the portfolio overview.");
+
+    /// <summary>How many of the projects the scope sees are overdue: approved, not completed or archived, and ended before <paramref name="today"/>.</summary>
+    Task<int> CountOverdueAsync(ProjectVisibilityScope scope, DateOnly today, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This project repository cannot count overdue projects.");
+
     /// <summary>The ids of the projects the scope sees that are waiting for approval.</summary>
     Task<IReadOnlyList<Guid>> ListPendingIdsAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This project repository cannot list pending projects.");

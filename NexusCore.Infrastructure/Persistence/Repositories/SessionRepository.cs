@@ -22,7 +22,8 @@ public sealed class SessionRepository(NexusCoreDbContext dbContext) : ISessionRe
                 session.RevokedReason,
                 session.AbsoluteExpiresAtUtc,
                 session.IdleTimeoutSeconds,
-                session.LastActivityAtUtc))
+                session.LastActivityAtUtc,
+                session.LastSeenAtUtc))
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task TouchAsync(Guid sessionId, DateTimeOffset nowUtc, bool activity, string? ipAddress, TimeSpan minInterval, CancellationToken cancellationToken)

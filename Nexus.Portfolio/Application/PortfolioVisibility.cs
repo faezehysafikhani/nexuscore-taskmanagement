@@ -1,3 +1,4 @@
+using Nexus.Actions.Application;
 using Nexus.Portfolio.Application.Dtos;
 using Nexus.ProjectManagement.Core.Application;
 
@@ -25,6 +26,23 @@ internal static class PortfolioVisibility
         }
 
         return VisibilityGrant.Union(grants);
+    }
+
+    /// <summary>The visibility rule as the database filters take it (the same facts the in-memory checks use).</summary>
+    public static async Task<(ProjectVisibilityScope Projects, ActionVisibilityScope Actions)> ScopesAsync(
+        IEnumerable<IVisibilityProvider>? providers, IVisibilityRules? visibilityRules, PortfolioQuery query, CancellationToken cancellationToken)
+    {
+        var grant = await GrantAsync(providers, query, cancellationToken);
+        var rules = await RulesAsync(visibilityRules, query, cancellationToken);
+        return (
+            new ProjectVisibilityScope(
+                query.TenantId, query.CurrentUserId, query.ViewAll, rules.ViewByOwner, rules.ViewByManagerOrResponsible,
+                grant.ProjectIds, grant.OrganizationUnitIds),
+            new ActionVisibilityScope(
+                query.TenantId, query.CurrentUserId, query.ViewAll, rules.ViewByOwner, rules.ViewByManagerOrResponsible,
+                // An action's own approvers see it once visibility rules are installed (as in the portfolio list).
+                visibilityRules is not null && rules.ViewByApprovers,
+                grant.ActionIds, grant.OrganizationUnitIds, grant.ProjectIds));
     }
 
     /// <summary>Which ways of seeing other people's work are switched on; all of them when nothing says otherwise.</summary>

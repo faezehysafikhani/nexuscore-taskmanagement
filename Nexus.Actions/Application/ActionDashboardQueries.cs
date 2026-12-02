@@ -18,4 +18,8 @@ public sealed record ActionStatusCount(ActionStatus Status, int Count);
 public sealed record ActionsOnDay(IReadOnlyList<ActionOnDay> Items, int Total);
 
 /// <summary>What the dashboard's day panel shows about an action running on a day.</summary>
+/// <summary>One line of the portfolio overview: only what the list prints, read without tracking.</summary>
+public sealed record ActionOverviewRow(
+    Guid Id, string Title, ActionStatus Status, DateOnly? StartDate, DateOnly? EndDate, Guid OrganizationUnitId, Guid? ResponsibleUserId, DateTimeOffset CreatedAtUtc);
+
 public sealed record ActionOnDay(Guid Id, string Title, ActionStatus Status, DateOnly? StartDate, DateOnly? EndDate, DateTimeOffset CreatedAtUtc);

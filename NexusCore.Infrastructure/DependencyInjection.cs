@@ -27,6 +27,8 @@ using NexusCore.Infrastructure.Persistence;
 using NexusCore.Infrastructure.Persistence.Repositories;
 using NexusCore.SharedKernel.Interfaces;
 
+using NexusCore.Infrastructure.Diagnostics;
+
 namespace NexusCore.Infrastructure;
 
 public static class DependencyInjection
@@ -42,6 +44,7 @@ public static class DependencyInjection
         });
 
         services.AddHttpContextAccessor();
+        services.AddDatabaseDiagnostics(configuration);
         services.AddScoped<ICurrentUserContext, CurrentUserContext>();
         // The organization condition on every query of the DbContexts (global query filters).
         services.Configure<TenantFilterOptions>(configuration.GetSection(TenantFilterOptions.SectionName));
@@ -61,6 +64,8 @@ public static class DependencyInjection
         // Nothing from posts unless the organization structure registers its own (it wins whichever runs first).
         services.TryAddScoped<IPositionPermissionProvider, NullPositionPermissionProvider>();
         services.AddScoped<ISessionRepository, SessionRepository>();
+        // What the per-request session check read, handed to the handler of the same request (no second read of the row).
+        services.AddScoped<NexusCore.Application.Identity.Sessions.RequestSessionSnapshot>();
         // Hub connections: every call re-checks the session, and a session that ends closes its connections.
         services.AddSingleton<InMemorySessionConnectionRegistry>();
         services.AddSingleton<SessionHubFilter>();

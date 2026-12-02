@@ -107,18 +107,6 @@ public sealed class PortfolioDashboardService(
             : counts;
     }
 
-    private async Task<(ProjectVisibilityScope Projects, ActionVisibilityScope Actions)> ScopesAsync(PortfolioQuery query, CancellationToken cancellationToken)
-    {
-        var grant = await PortfolioVisibility.GrantAsync(visibilityProviders, query, cancellationToken);
-        var rules = await PortfolioVisibility.RulesAsync(visibilityRules, query, cancellationToken);
-        return (
-            new ProjectVisibilityScope(
-                query.TenantId, query.CurrentUserId, query.ViewAll, rules.ViewByOwner, rules.ViewByManagerOrResponsible,
-                grant.ProjectIds, grant.OrganizationUnitIds),
-            new ActionVisibilityScope(
-                query.TenantId, query.CurrentUserId, query.ViewAll, rules.ViewByOwner, rules.ViewByManagerOrResponsible,
-                // An action's own approvers see it once visibility rules are installed (as in the portfolio list).
-                visibilityRules is not null && rules.ViewByApprovers,
-                grant.ActionIds, grant.OrganizationUnitIds, grant.ProjectIds));
-    }
+    private Task<(ProjectVisibilityScope Projects, ActionVisibilityScope Actions)> ScopesAsync(PortfolioQuery query, CancellationToken cancellationToken) =>
+        PortfolioVisibility.ScopesAsync(visibilityProviders, visibilityRules, query, cancellationToken);
 }

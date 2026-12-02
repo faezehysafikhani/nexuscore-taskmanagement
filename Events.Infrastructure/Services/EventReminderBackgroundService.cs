@@ -54,9 +54,13 @@ public class EventReminderBackgroundService : BackgroundService
 
         var now = DateTime.UtcNow;
 
+        // A reminder is only sent while now < start + 1 hour: events that started longer ago never match, so the database leaves
+        // them out instead of this loop reading (and tracking) every old event with a reminder, every 30 seconds.
+        var notTooOld = now.AddHours(-1);
         var upcomingEvents = await db.Events
-            .Where(e => !e.IsCompleted && !e.ReminderSent && e.ReminderMinutesBefore.HasValue && e.ReminderMinutesBefore > 0)
+            .Where(e => !e.IsCompleted && !e.ReminderSent && e.ReminderMinutesBefore.HasValue && e.ReminderMinutesBefore > 0 && e.StartAtUtc > notTooOld)
             .ToListAsync(stoppingToken);
+        var changed = false;
 
         foreach (var ev in upcomingEvents)
         {
@@ -64,6 +68,7 @@ public class EventReminderBackgroundService : BackgroundService
             if (now >= reminderThreshold && now < ev.StartAtUtc.AddHours(1))
             {
                 ev.MarkReminderSent();
+                changed = true;
 
                 var title = $"یادآوری رویداد: {ev.Title}";
                 var message = $"رویداد شما با عنوان '{ev.Title}' در تاریخ {ev.StartAtUtc:yyyy-MM-dd HH:mm} UTC آغاز خواهد شد.";
@@ -79,6 +84,10 @@ public class EventReminderBackgroundService : BackgroundService
             }
         }
 
-        await db.SaveChangesAsync(stoppingToken);
+        // Nothing was marked: no SaveChanges (it would only detect changes on an empty tracker and write nothing).
+        if (changed)
+        {
+            await db.SaveChangesAsync(stoppingToken);
+        }
     }
 }

@@ -16,20 +16,18 @@ public sealed class ActionTaskCenterCountSource(
 {
     public async Task<int> CountAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken)
     {
-        var due = (await actionRepository.ListAsync(tenantId, projectId: null, cancellationToken))
-            .Where(action => action.ResponsibleUserId == userId)
-            .Where(action => action.Status == ActionStatus.Open || (action.EndDate < today && action.Status != ActionStatus.Completed))
-            .ToList();
+        // The database picks the user's due actions (ids only, nothing tracked) instead of every action of the organization being loaded to count a few.
+        var due = await actionRepository.ListDueIdsForResponsibleAsync(tenantId, userId, today, cancellationToken);
         if (due.Count == 0)
         {
             return 0;
         }
 
-        var waiting = (await submissionRepository.ListByActionsAsync(due.Select(action => action.Id).ToList(), cancellationToken))
+        var waiting = (await submissionRepository.ListByActionsAsync(due, cancellationToken))
             .Where(submission => submission.ApprovalStatus == ApprovalStatus.PendingApproval)
             .Select(submission => submission.ActionId)
             .ToHashSet();
 
-        return due.Count(action => !waiting.Contains(action.Id));
+        return due.Count(id => !waiting.Contains(id));
     }
 }

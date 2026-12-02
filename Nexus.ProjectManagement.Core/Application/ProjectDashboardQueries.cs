@@ -19,4 +19,9 @@ public sealed record ProjectStatusCount(ProjectStatus Status, ApprovalStatus App
 public sealed record ProjectsOnDay(IReadOnlyList<ProjectOnDay> Items, int Total);
 
 /// <summary>What the dashboard's day panel shows about a project running on a day (plus the approval state, for the repair of a stale "pending").</summary>
+/// <summary>One line of the portfolio overview: only what the list prints (no charter, goal or other long text), read without tracking.</summary>
+public sealed record ProjectOverviewRow(
+    Guid Id, string Name, string Code, ProjectType Type, ProjectStatus Status, ApprovalStatus ApprovalStatus,
+    DateOnly? StartDate, DateOnly? EndDate, Guid? OrganizationUnitId, Guid? ManagerUserId, Guid? OwnerUserId, DateTimeOffset CreatedAtUtc);
+
 public sealed record ProjectOnDay(Guid Id, string Name, ProjectStatus Status, ApprovalStatus ApprovalStatus, DateOnly? StartDate, DateOnly? EndDate, DateTimeOffset CreatedAtUtc);

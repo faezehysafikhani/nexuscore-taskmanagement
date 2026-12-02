@@ -39,7 +39,8 @@ public sealed class IdentityService(
     IUserReachScope? reachScope = null,
     IOptions<SignInSessionOptions>? sessionOptions = null,
     IPositionPermissionProvider? positionPermissions = null,
-    IOptions<IdentitySeedOptions>? identityOptions = null) : IIdentityService
+    IOptions<IdentitySeedOptions>? identityOptions = null,
+    RequestSessionSnapshot? requestSession = null) : IIdentityService
 {
     private readonly ManagedPermissionOptions _managed = managedPermissionOptions.Value;
     private readonly SignInSessionOptions _session = sessionOptions?.Value ?? new SignInSessionOptions();
@@ -296,7 +297,8 @@ public sealed class IdentityService(
             return Result.Failure<CurrentUserResponse>(Error.NotFound("کاربر یافت نشد."));
         }
 
-        var permissions = await repository.GetUserPermissionNamesAsync(user.Id, cancellationToken);
+        // Read-only call of the signed-in user: the per-request check has just computed exactly this list.
+        var permissions = requestSession?.PermissionsFor(user.Id) ?? await repository.GetUserPermissionNamesAsync(user.Id, cancellationToken);
         return Result.Success(new CurrentUserResponse(ToUserDto(user), permissions));
     }
 

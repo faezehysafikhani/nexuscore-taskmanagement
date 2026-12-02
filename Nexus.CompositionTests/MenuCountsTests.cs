@@ -32,6 +32,24 @@ public sealed class MenuCountsTests
             Task.FromResult(new PagedResult<Project>(projects, request.PageNumber, request.PageSize, projects.Length));
         public Task<bool> CodeExistsAsync(Guid tenantId, string code, Guid? excludeId, CancellationToken ct) => Task.FromResult(false);
         public Task AddAsync(Project project, CancellationToken ct) => Task.CompletedTask;
+
+        // The database filter of the real repository, written out over the list (the real one is tested against a database in DashboardQueryTests).
+        private IEnumerable<Project> Visible(ProjectVisibilityScope scope) => projects
+            .Where(p => p.TenantId == scope.TenantId && p.Status != ProjectStatus.Archived)
+            .Where(p => scope.All || (scope.ByOwner && p.OwnerUserId == scope.UserId) || (scope.ByManager && p.ManagerUserId == scope.UserId)
+                || scope.ProjectIds.Contains(p.Id) || (p.OrganizationUnitId is { } unit && scope.OrganizationUnitIds.Contains(unit)));
+
+        public Task<IReadOnlyList<ProjectOverviewRow>> ListOverviewAsync(ProjectVisibilityScope scope, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ProjectOverviewRow>>(Visible(scope).OrderByDescending(p => p.CreatedAtUtc)
+                .Select(p => new ProjectOverviewRow(p.Id, p.Name, p.Code, p.Type, p.Status, p.ApprovalStatus, p.StartDate, p.EndDate,
+                    p.OrganizationUnitId, p.ManagerUserId, p.OwnerUserId, p.CreatedAtUtc)).ToList());
+
+        public Task<int> CountOverdueAsync(ProjectVisibilityScope scope, DateOnly today, CancellationToken ct) =>
+            Task.FromResult(Visible(scope).Count(p => p.ApprovalStatus == ApprovalStatus.Approved
+                && p.Status != ProjectStatus.Completed && p.Status != ProjectStatus.Archived && p.EndDate < today));
+
+        public Task<IReadOnlyList<Guid>> ListPendingIdsAsync(ProjectVisibilityScope scope, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Guid>>(Visible(scope).Where(p => p.ApprovalStatus == ApprovalStatus.PendingApproval).Select(p => p.Id).ToList());
     }
 
     private sealed class FakeActivities(params Activity[] activities) : IActivityRepository
@@ -81,6 +99,15 @@ public sealed class MenuCountsTests
         public Task<ActionItem?> GetByIdAsync(Guid id, CancellationToken ct) => Task.FromResult(actions.SingleOrDefault(a => a.Id == id));
         public Task<IReadOnlyList<ActionItem>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ActionItem>>(actions);
         public Task AddAsync(ActionItem action, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<ActionOverviewRow>> ListOverviewAsync(ActionVisibilityScope scope, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ActionOverviewRow>>(actions
+                .Where(a => a.TenantId == scope.TenantId)
+                .Where(a => scope.All || (scope.ByOwner && a.OwnerUserId == scope.UserId) || (scope.ByResponsible && a.ResponsibleUserId == scope.UserId)
+                    || (scope.ByApprovers && a.ApproverUserIds.Contains(scope.UserId)) || scope.ActionIds.Contains(a.Id)
+                    || scope.OrganizationUnitIds.Contains(a.OrganizationUnitId) || (a.ProjectId is { } project && scope.ProjectIds.Contains(project)))
+                .OrderByDescending(a => a.CreatedAtUtc)
+                .Select(a => new ActionOverviewRow(a.Id, a.Title, a.Status, a.StartDate, a.EndDate, a.OrganizationUnitId, a.ResponsibleUserId, a.CreatedAtUtc)).ToList());
     }
 
     private sealed class FakeActionRequests(params ActionStatusSubmission[] requests) : IActionStatusSubmissionRepository

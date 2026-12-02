@@ -9,8 +9,17 @@ public sealed record SessionValidation(
     SessionEndReason? RevokedReason,
     DateTimeOffset AbsoluteExpiresAtUtc,
     int IdleTimeoutSeconds,
-    DateTimeOffset LastActivityAtUtc)
+    DateTimeOffset LastActivityAtUtc,
+    DateTimeOffset? LastSeenAtUtc = null)
 {
+    /// <summary>
+    /// True when a write is due at all: the idle clock (<paramref name="activity"/>) or the "last seen" time is older than
+    /// <paramref name="threshold"/>. Judged from what this read already returned, so a request inside the interval does not send
+    /// an UPDATE that would change no row. Unknown last-seen time = due (the repository's own guard decides).
+    /// </summary>
+    public bool TouchIsDue(bool activity, DateTimeOffset threshold) =>
+        activity ? LastActivityAtUtc < threshold : LastSeenAtUtc is not { } seen || seen < threshold;
+
     /// <summary>Null when the session may be used at <paramref name="nowUtc"/>; otherwise the code to tell the client.</summary>
     public string? FailureCode(DateTimeOffset nowUtc)
     {

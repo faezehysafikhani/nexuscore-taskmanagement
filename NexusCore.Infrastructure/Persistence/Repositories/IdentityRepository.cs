@@ -293,18 +293,19 @@ public sealed class IdentityRepository(
     /// </summary>
     public async Task<IReadOnlyList<string>> GetUserPermissionNamesAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var fromRoles = await dbContext.Users
+        // Roles and direct grants / denials in ONE statement (UNION ALL). This runs on every authenticated request, so a second
+        // round trip here is paid by every call the system answers. A role row is never a denial.
+        var rows = await dbContext.Users
             .Where(user => user.Id == userId)
             .SelectMany(user => user.Roles)
             .SelectMany(userRole => userRole.Role!.Permissions)
-            .Select(rolePermission => rolePermission.Permission!.Name)
+            .Select(rolePermission => new { rolePermission.Permission!.Name, IsDenied = false })
+            .Concat(dbContext.Set<UserPermission>()
+                .Where(entry => entry.UserId == userId)
+                .Select(entry => new { entry.Permission!.Name, entry.IsDenied }))
             .ToListAsync(cancellationToken);
-        var set = await dbContext.Set<UserPermission>()
-            .Where(entry => entry.UserId == userId)
-            .Select(entry => new { entry.Permission!.Name, entry.IsDenied })
-            .ToListAsync(cancellationToken);
-        var direct = set.Where(entry => !entry.IsDenied).Select(entry => entry.Name);
-        var denied = set.Where(entry => entry.IsDenied).Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+        var granted = rows.Where(entry => !entry.IsDenied).Select(entry => entry.Name);
+        var denied = rows.Where(entry => entry.IsDenied).Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
         var fromGroups = await groupPermissions.GetPermissionNamesAsync(userId, cancellationToken);
         // Posts held (and posts stood in for): one more source, unioned like roles and groups.
         var fromPositions = await positionPermissions.GetPermissionNamesAsync(userId, ActivePostsOf(userId), cancellationToken);
@@ -313,7 +314,7 @@ public sealed class IdentityRepository(
         // minus what was explicitly denied to this user, which wins over every source, implied
         // prerequisites included. This is the one place effective permissions are computed: the
         // token claims (refreshed on every request), /me and the escalation checks all use it.
-        return PermissionPrerequisites.Expand(fromRoles.Concat(direct).Concat(fromGroups).Concat(fromPositions))
+        return PermissionPrerequisites.Expand(granted.Concat(fromGroups).Concat(fromPositions))
             .Where(permission => !denied.Contains(permission))
             .ToList();
     }

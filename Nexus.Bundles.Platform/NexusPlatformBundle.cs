@@ -5,6 +5,7 @@ using Chat.Api.Endpoints;
 using Chat.Api.Hubs;
 using Chat.Application;
 using Chat.Infrastructure;
+using NexusCore.Infrastructure.Diagnostics;
 using Chat.Infrastructure.Persistence;
 using Events.Api.Endpoints;
 using Events.Application;
@@ -219,6 +220,9 @@ public static class NexusPlatformBundle
     /// </summary>
     public static WebApplication UseNexusPlatform(this WebApplication app)
     {
+        // Off unless Diagnostics:Database:Enabled: measures the database work of every request (see DatabaseDiagnostics).
+        app.UseDatabaseDiagnostics();
+
         // Behind a reverse proxy: the real client address, believed only from the configured proxies.
         app.UseNexusCoreForwardedHeaders();
 
@@ -251,6 +255,7 @@ public static class NexusPlatformBundle
         app.UseAuthentication();
         app.UseNexusCoreRateLimiting();
         app.UseAuthorization();
+        app.UseDatabaseDiagnosticsEndpointMarker();
         return app;
     }
 

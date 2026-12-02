@@ -50,6 +50,20 @@ public sealed class ActionItemRepository(ActionsDbContext dbContext, NexusCore.S
             .Select(group => new ActionStatusCount(group.Key, group.Count()))
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<ActionOverviewRow>> ListOverviewAsync(ActionVisibilityScope scope, CancellationToken cancellationToken) =>
+        (await Visible(scope)
+            .Select(action => new ActionOverviewRow(
+                action.Id, action.Title, action.Status, action.StartDate, action.EndDate, action.OrganizationUnitId, action.ResponsibleUserId, action.CreatedAtUtc))
+            .ToListAsync(cancellationToken))
+        .OrderByDescending(row => row.CreatedAtUtc).ToList();
+
+    public async Task<IReadOnlyList<Guid>> ListDueIdsForResponsibleAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken) =>
+        await dbContext.Actions.AsNoTracking()
+            .Where(action => action.TenantId == tenantId && action.ResponsibleUserId == userId
+                && (action.Status == ActionStatus.Open || (action.EndDate < today && action.Status != ActionStatus.Completed)))
+            .Select(action => action.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task<ActionsOnDay> ListRunningOnAsync(ActionVisibilityScope scope, DateOnly day, int take, CancellationToken cancellationToken)
     {
         var running = Visible(scope).Where(action => (action.StartDate != null || action.EndDate != null)

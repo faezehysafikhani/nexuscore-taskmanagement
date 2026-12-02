@@ -20,7 +20,8 @@ public sealed class SessionService(
     ICurrentUserContext currentUser,
     ISessionConnectionRegistry connections,
     ISessionSecurityNotifier notifier,
-    Microsoft.Extensions.Options.IOptions<NexusCore.Application.Identity.Options.SignInSessionOptions> sessionOptions) : ISessionService
+    Microsoft.Extensions.Options.IOptions<NexusCore.Application.Identity.Options.SignInSessionOptions> sessionOptions,
+    RequestSessionSnapshot? requestSession = null) : ISessionService
 {
     /// <summary>The idle clock and the "last seen" time move at most this often: one write per user per interval.</summary>
     public static readonly TimeSpan TouchInterval = TimeSpan.FromSeconds(30);
@@ -170,6 +171,22 @@ public sealed class SessionService(
 
     public async Task<Result<SessionStatusDto>> GetCurrentStatusAsync(CancellationToken cancellationToken)
     {
+        // The per-request check has just read this very session (and decided it is usable): answer from that read instead of
+        // reading the row again. Same rules as below - a session that is not usable now is answered as unauthorized.
+        if (currentUser.UserId is { } userId && currentUser.SessionId is { } sessionId && requestSession?.For(userId, sessionId) is { } validated)
+        {
+            var at = DateTimeOffset.UtcNow;
+            return validated.FailureCode(at) is not null
+                ? Result.Failure<SessionStatusDto>(Error.Unauthorized())
+                : Result.Success(new SessionStatusDto(
+                    sessionId,
+                    validated.IdleTimeoutSeconds,
+                    Math.Max(0, (int)(validated.LastActivityAtUtc.AddSeconds(validated.IdleTimeoutSeconds) - at).TotalSeconds),
+                    Math.Max(0, (int)(validated.AbsoluteExpiresAtUtc - at).TotalSeconds),
+                    at,
+                    WarningSeconds));
+        }
+
         var session = await CurrentSessionAsync(cancellationToken);
         return session.IsFailure ? Result.Failure<SessionStatusDto>(session.Error) : Result.Success(ToStatus(session.Value!, DateTimeOffset.UtcNow, WarningSeconds));
     }
