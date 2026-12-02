@@ -12,6 +12,9 @@ using Nexus.Integrations.ProjectGovernance.Endpoints;
 using Nexus.Integrations.ProjectVisibility;
 using Nexus.Integrations.ProjectWorkflow;
 using Nexus.Integrations.ProjectWorkflow.Endpoints;
+using Nexus.Integrations.ProjectAccess;
+using Nexus.Integrations.ProjectAccess.Endpoints;
+using Nexus.Integrations.ProjectAccess.Infrastructure;
 using Nexus.Integrations.StrategyAlignment;
 using Nexus.Integrations.StrategyAlignment.Endpoints;
 using Nexus.Integrations.StrategyAlignment.Infrastructure;
@@ -123,6 +126,7 @@ public static class NexusProjectManagementBundle
         services.AddProjectDeletionIntegration();
         services.AddProjectCalendarIntegration();
         services.AddProjectStrategyAlignment();
+        services.AddProjectAccess(configuration);
 
         services.AddPortfolio();
         services.AddProjectReporting();
@@ -147,6 +151,7 @@ public static class NexusProjectManagementBundle
         services.AddProjectHistoryInfrastructure(configuration);
         services.AddItemDelegationInfrastructure(configuration);
         services.AddProjectStrategyAlignmentInfrastructure(configuration);
+        services.AddProjectAccessInfrastructure(configuration);
 
         return services;
     }
@@ -174,6 +179,10 @@ public static class NexusProjectManagementBundle
 
         app.MapProjectWorkflowEndpoints();
         app.MapProjectStrategyAlignmentEndpoints();
+        if (app.Configuration.IsProjectAccessEnabled())
+        {
+            app.MapProjectAccessEndpoints();
+        }
 
         app.MapPortfolioEndpoints();
         app.MapPortfolioDashboardEndpoints();
@@ -212,6 +221,10 @@ public static class NexusProjectManagementBundle
         await ModuleSchemaInitializer.EnsureCreatedAsync(sp.GetRequiredService<ItemDelegationDbContext>(), cancellationToken);
 
         await ModuleSchemaInitializer.EnsureCreatedAsync(sp.GetRequiredService<StrategyAlignmentDbContext>(), cancellationToken);
+        if (app.Configuration.IsProjectAccessEnabled())
+        {
+            await ModuleSchemaInitializer.EnsureCreatedAsync(sp.GetRequiredService<ProjectAccessDbContext>(), cancellationToken);
+        }
 
         // EnsureCreated never adds a column or table to a schema that already exists: bring an older database up to date.
         await ActionsSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);

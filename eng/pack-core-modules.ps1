@@ -439,6 +439,10 @@ $integrationProjects = @(
 
     "Nexus.Integrations.ProjectStrategyAlignment.Infrastructure/Nexus.Integrations.ProjectStrategyAlignment.Infrastructure.csproj",
 
+    "Nexus.Integrations.ProjectAccess/Nexus.Integrations.ProjectAccess.csproj",
+
+    "Nexus.Integrations.ProjectAccess.Infrastructure/Nexus.Integrations.ProjectAccess.Infrastructure.csproj",
+
     "Nexus.Integrations.TaskReporting/Nexus.Integrations.TaskReporting.csproj",
 
     "Nexus.Integrations.ProjectCalendar/Nexus.Integrations.ProjectCalendar.csproj",

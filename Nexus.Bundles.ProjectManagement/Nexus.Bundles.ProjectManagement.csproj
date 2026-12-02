@@ -49,6 +49,8 @@
     <ProjectReference Include="..\Nexus.Integrations.ProjectCalendar\Nexus.Integrations.ProjectCalendar.csproj" />
     <ProjectReference Include="..\Nexus.Integrations.ProjectStrategyAlignment\Nexus.Integrations.ProjectStrategyAlignment.csproj" />
     <ProjectReference Include="..\Nexus.Integrations.ProjectStrategyAlignment.Infrastructure\Nexus.Integrations.ProjectStrategyAlignment.Infrastructure.csproj" />
+    <ProjectReference Include="..\Nexus.Integrations.ProjectAccess\Nexus.Integrations.ProjectAccess.csproj" />
+    <ProjectReference Include="..\Nexus.Integrations.ProjectAccess.Infrastructure\Nexus.Integrations.ProjectAccess.Infrastructure.csproj" />
     <ProjectReference Include="..\Nexus.Portfolio\Nexus.Portfolio.csproj" />
     <ProjectReference Include="..\Nexus.Reporting\Nexus.Reporting.csproj" />
     <ProjectReference Include="..\Nexus.Reporting.Analytics\Nexus.Reporting.Analytics.csproj" />
