@@ -15,24 +15,15 @@ public sealed class AgileTaskCenterCountSource(
 {
     public async Task<int> CountAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken)
     {
-        var tasks = await taskRepository.ListAssignedAsync(tenantId, userId, cancellationToken);
-        var due = tasks
-            .Where(task => task.Status == AgileTaskStatus.ToDo || (task.DueDate < today && task.Status != AgileTaskStatus.Done))
-            .ToList();
+        // The database picks the due tasks (ids only, nothing tracked), and the approved projects among theirs are found in ONE query
+        // (this used to read every project of them one by one, whole and tracked).
+        var due = await taskRepository.ListDueAsync(tenantId, userId, today, cancellationToken);
         if (due.Count == 0)
         {
             return 0;
         }
 
-        var approvedProjects = new HashSet<Guid>();
-        foreach (var projectId in due.Select(task => task.ProjectId).Distinct())
-        {
-            var project = await projectRepository.GetByIdAsync(projectId, cancellationToken);
-            if (project is not null && project.TenantId == tenantId && project.ApprovalStatus == ApprovalStatus.Approved)
-            {
-                approvedProjects.Add(projectId);
-            }
-        }
+        var approvedProjects = await projectRepository.ListApprovedIdsAsync(tenantId, due.Select(task => task.ProjectId).Distinct().ToList(), cancellationToken);
 
         if (approvedProjects.Count == 0)
         {

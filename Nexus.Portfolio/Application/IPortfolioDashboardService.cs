@@ -15,6 +15,9 @@ public interface IPortfolioDashboardService
     /// <summary>The charts' numbers.</summary>
     Task<Result<DashboardChartsDto>> GetChartsAsync(PortfolioQuery query, CancellationToken cancellationToken);
 
+    /// <summary>The cards and the charts' numbers in one answer: the visible projects are counted by status once, and both are made from that.</summary>
+    Task<Result<DashboardOverviewDto>> GetOverviewAsync(PortfolioQuery query, CancellationToken cancellationToken);
+
     /// <summary>The projects and actions that run on <paramref name="day"/>.</summary>
     Task<Result<DashboardDailyAgendaDto>> GetDailyAgendaAsync(PortfolioQuery query, DateOnly day, CancellationToken cancellationToken);
 }

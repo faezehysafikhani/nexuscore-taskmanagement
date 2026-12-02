@@ -96,23 +96,22 @@ public sealed class PortfolioService(
         // What the user may see is decided by the database (the scope), and only the columns the list prints come back, not tracked:
         // the page used to cost every project's long texts and every action of the organization loaded and tracked, then filtered here.
         var (projectScope, actionScope) = await PortfolioVisibility.ScopesAsync(visibilityProviders, visibilityRules, query, cancellationToken);
-        var projectRows = projectRepository.ListOverviewAsync(projectScope, cancellationToken);
-        var actionRows = actionRepository.ListOverviewAsync(actionScope, cancellationToken);
-        var teamRows = membershipReader is null
-            ? Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>())
-            : membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
-        await Task.WhenAll(projectRows, actionRows, teamRows);
+        // One after the other, not together: each module has its own DbContext, so asking together takes a connection per module from
+        // the pool for one request - under many users that is what exhausts it - for a few milliseconds of overlap.
+        var rows = await projectRepository.ListOverviewAsync(projectScope, cancellationToken);
+        var actionRows = await actionRepository.ListOverviewAsync(actionScope, cancellationToken);
+        var teamProjects = membershipReader is null
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : await membershipReader.ListProjectIdsForUserAsync(query.TenantId, query.CurrentUserId, cancellationToken);
 
         // A project left "pending" while its approval was already decided is put right on read (all of them in one go), and the
         // list is then read again so it shows the repaired state. Nothing pending (the usual case) costs nothing extra.
-        var rows = projectRows.Result;
         var pending = rows.Where(row => row.ApprovalStatus == ApprovalStatus.PendingApproval).Select(row => row.Id).ToList();
         if (projectService is not null && pending.Count > 0 && await projectService.SyncApprovalsAsync(pending, cancellationToken) > 0)
         {
             rows = await projectRepository.ListOverviewAsync(projectScope, cancellationToken);
         }
 
-        var teamProjects = teamRows.Result;
         var projects = rows
             .Select(row => new PortfolioOverviewProject(
                 row.Id, row.Name, row.Code, row.Type, row.Status, row.ApprovalStatus,
@@ -120,7 +119,7 @@ public sealed class PortfolioService(
                 teamProjects.Contains(row.Id)))
             .ToList();
 
-        var actions = actionRows.Result
+        var actions = actionRows
             .Select(row => new PortfolioOverviewAction(
                 row.Id, row.Title, row.Status, row.StartDate, row.EndDate, row.OrganizationUnitId, row.ResponsibleUserId))
             .ToList();

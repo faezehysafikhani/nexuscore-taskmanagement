@@ -218,6 +218,8 @@ public static class NexusProjectManagementBundle
         await ActionsPlanningSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
         await ActionsDashboardIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
         await ProjectDashboardIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ProjectManagementCoreDbContext>(), cancellationToken);
+        await ActionsReadPathIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ActionsDbContext>(), cancellationToken);
+        await ProjectReadPathIndexSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<ProjectManagementCoreDbContext>(), cancellationToken);
         await StrategySchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<StrategyManagementDbContext>(), cancellationToken);
         await WaterfallSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);
         await WaterfallPlanningSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);

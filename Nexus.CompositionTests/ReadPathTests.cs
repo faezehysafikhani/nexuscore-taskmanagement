@@ -3,9 +3,13 @@ using Microsoft.EntityFrameworkCore;
 using Nexus.Actions.Application;
 using Nexus.Actions.Domain;
 using Nexus.Actions.Infrastructure;
+using Nexus.ProjectManagement.Agile.Domain;
+using Nexus.ProjectManagement.Agile.Infrastructure;
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.Core.Infrastructure;
+using Nexus.ProjectManagement.Waterfall.Domain;
+using Nexus.ProjectManagement.Waterfall.Infrastructure;
 using NexusCore.Application.Identity.Sessions;
 
 namespace Nexus.CompositionTests;
@@ -129,6 +133,87 @@ public sealed class ReadPathTests : IDisposable
         Assert.Equal(2, await repository.CountOverdueAsync(ProjectScope(Me), Today, default));
         Assert.Equal(3, await repository.CountOverdueAsync(ProjectScope(Me, all: true), Today, default));
         Assert.Empty(_projectDb.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task ApprovedProjects_AreFoundInOneQuery_OnlyInTheOrganization_AndTrackNothing()
+    {
+        var approved = AddProject("approved", Me);
+        var draft = AddProject("draft", Me, approved: false);
+        var foreign = AddProject("other tenant", Me, tenant: OtherTenant);
+        _projectDb.ChangeTracker.Clear();
+
+        var found = await new ProjectRepository(_projectDb).ListApprovedIdsAsync(Tenant, [approved.Id, draft.Id, foreign.Id, Guid.NewGuid()], default);
+
+        Assert.Equal([approved.Id], found);
+        Assert.Empty(_projectDb.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task DueActivities_AreTheUsersLeavesWithNoProgressOrPastTheirEnd_AndOnlyIdsComeBack()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var db = new WaterfallDbContext(new DbContextOptionsBuilder<WaterfallDbContext>().UseSqlite(connection).Options);
+        db.Database.EnsureCreated();
+        var projectId = Guid.NewGuid();
+        Activity Add(string name, Guid? responsible, decimal progress, DateOnly end, Guid? parent = null, Guid? tenant = null)
+        {
+            var activity = new Activity(Guid.NewGuid(), tenant ?? Tenant, projectId, name, parent);
+            activity.UpdateDetails(name, null, parent, null, responsible, null, end.AddDays(-10), end, 10, null, 0);
+            activity.UpdateProgress(0, progress);
+            db.Activities.Add(activity);
+            return activity;
+        }
+
+        var fresh = Add("no progress yet", Me, 0, Today.AddDays(20));
+        var late = Add("late", Me, 40, Today.AddDays(-1));
+        Add("on track", Me, 40, Today.AddDays(5));
+        Add("late but finished", Me, 100, Today.AddDays(-9));
+        Add("someone else's", Someone, 0, Today.AddDays(5));
+        Add("other tenant", Me, 0, Today.AddDays(5), tenant: OtherTenant);
+        var group = Add("a group", Me, 0, Today.AddDays(5));
+        Add("its child", Me, 40, Today.AddDays(5), parent: group.Id);   // the group has a child, so only the child counts (and it is on track)
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+
+        var due = await new ActivityRepository(db).ListDueLeavesAsync(Tenant, Me, Today, default);
+
+        Assert.Equal(new[] { fresh.Id, late.Id }.Order(), due.Select(d => d.Id).Order());
+        Assert.All(due, d => Assert.Equal(projectId, d.ProjectId));
+        Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task DueTasks_AreTheUsersToDoOrOverdueOnes_AndOnlyIdsComeBack()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var db = new AgileDbContext(new DbContextOptionsBuilder<AgileDbContext>().UseSqlite(connection).Options);
+        db.Database.EnsureCreated();
+        var projectId = Guid.NewGuid();
+        AgileTask Add(Guid? responsible, AgileTaskStatus status, DateOnly? due, Guid? tenant = null)
+        {
+            var task = new AgileTask(Guid.NewGuid(), tenant ?? Tenant, projectId, "T");
+            task.UpdateDetails("T", null, responsible, null, due, AgileTaskPriority.Medium, null);
+            task.ChangeStatus(status);
+            db.AgileTasks.Add(task);
+            return task;
+        }
+
+        var toDo = Add(Me, AgileTaskStatus.ToDo, Today.AddDays(9));
+        var late = Add(Me, AgileTaskStatus.InProgress, Today.AddDays(-1));
+        Add(Me, AgileTaskStatus.InProgress, Today.AddDays(3));
+        Add(Me, AgileTaskStatus.Done, Today.AddDays(-4));
+        Add(Someone, AgileTaskStatus.ToDo, Today);
+        Add(Me, AgileTaskStatus.ToDo, Today, tenant: OtherTenant);
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+
+        var due = await new AgileTaskRepository(db).ListDueAsync(Tenant, Me, Today, default);
+
+        Assert.Equal(new[] { toDo.Id, late.Id }.Order(), due.Select(d => d.Id).Order());
+        Assert.Empty(db.ChangeTracker.Entries());
     }
 
     // ----------------------------------------------------------------- actions

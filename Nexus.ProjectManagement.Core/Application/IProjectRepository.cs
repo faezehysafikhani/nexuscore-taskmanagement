@@ -40,6 +40,21 @@ public interface IProjectRepository
     Task<int> CountOverdueAsync(ProjectVisibilityScope scope, DateOnly today, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This project repository cannot count overdue projects.");
 
+    /// <summary>Which of these projects (inside the organization) are approved: one query, ids only. A repository written before this existed asks one project at a time.</summary>
+    async Task<IReadOnlySet<Guid>> ListApprovedIdsAsync(Guid tenantId, IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken)
+    {
+        var approved = new HashSet<Guid>();
+        foreach (var id in projectIds)
+        {
+            if (await GetByIdAsync(id, cancellationToken) is { } project && project.TenantId == tenantId && project.ApprovalStatus == NexusCore.Application.Approvals.ApprovalStatus.Approved)
+            {
+                approved.Add(id);
+            }
+        }
+
+        return approved;
+    }
+
     /// <summary>The ids of the projects the scope sees that are waiting for approval.</summary>
     Task<IReadOnlyList<Guid>> ListPendingIdsAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This project repository cannot list pending projects.");

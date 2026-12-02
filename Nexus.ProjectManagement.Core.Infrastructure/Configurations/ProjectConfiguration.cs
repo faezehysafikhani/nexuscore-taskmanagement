@@ -27,5 +27,7 @@ public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
         builder.HasIndex(x => new { x.TenantId, x.ManagerUserId });
         // The dashboard counts projects by status and approval status: this index answers it without reading the project rows.
         builder.HasIndex(x => new { x.TenantId, x.Status, x.ApprovalStatus });
+        // The dashboard's day panel and the portfolio's overdue number: read from the index alone (docs/upgrade/2026-12-03-add-read-path-indexes.sql).
+        builder.HasIndex(x => new { x.TenantId, x.StartDate, x.EndDate }).IncludeProperties(x => new { x.Name, x.Status, x.ApprovalStatus, x.CreatedAtUtc });
     }
 }

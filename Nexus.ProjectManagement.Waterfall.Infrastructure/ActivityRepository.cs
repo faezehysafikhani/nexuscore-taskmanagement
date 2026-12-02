@@ -25,6 +25,14 @@ public sealed class ActivityRepository(WaterfallDbContext dbContext, NexusCore.S
             .Where(activity => !dbContext.Activities.Any(child => child.ParentActivityId == activity.Id))
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<(Guid Id, Guid ProjectId)>> ListDueLeavesAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken) =>
+        (await dbContext.Activities.AsNoTracking()
+            .Where(activity => activity.TenantId == tenantId && activity.ResponsibleUserId == userId)
+            .Where(activity => !dbContext.Activities.Any(child => child.ParentActivityId == activity.Id))
+            .Where(activity => activity.ActualProgress == 0 || (activity.EndDate < today && activity.ActualProgress < 100))
+            .Select(activity => new { activity.Id, activity.ProjectId })
+            .ToListAsync(cancellationToken)).Select(row => (row.Id, row.ProjectId)).ToList();
+
     public async Task AddAsync(Activity activity, CancellationToken cancellationToken)
     {
         await dbContext.Activities.AddAsync(activity, cancellationToken);

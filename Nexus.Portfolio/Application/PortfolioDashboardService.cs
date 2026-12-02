@@ -24,35 +24,52 @@ public sealed class PortfolioDashboardService(
     public async Task<Result<DashboardSummaryDto>> GetSummaryAsync(PortfolioQuery query, CancellationToken cancellationToken)
     {
         var (projectScope, actionScope) = await ScopesAsync(query, cancellationToken);
-        var projectsTask = ProjectCountsAsync(projectScope, cancellationToken);
-        var actionsTask = actionRepository.CountByStatusAsync(actionScope, cancellationToken);
-        await Task.WhenAll(projectsTask, actionsTask);
+        // One after the other, not together: each module has its own DbContext, so asking together takes a second connection from the
+        // pool for the same request. Under many users that is what runs the pool dry; these are small, indexed queries, so the
+        // few milliseconds saved by overlapping them are not worth it.
+        var projects = await ProjectCountsAsync(projectScope, cancellationToken);
+        var actions = await actionRepository.CountByStatusAsync(actionScope, cancellationToken);
+        return Result.Success(SummaryOf(projects, actions));
+    }
 
-        var projects = projectsTask.Result;
-        var actions = actionsTask.Result;
+    public async Task<Result<DashboardOverviewDto>> GetOverviewAsync(PortfolioQuery query, CancellationToken cancellationToken)
+    {
+        // The projects are counted by status ONCE and both the cards and the chart are made from that count (asked separately,
+        // each of them used to count them again, with a whole request - session check included - of its own).
+        var (projectScope, actionScope) = await ScopesAsync(query, cancellationToken);
+        var projects = await ProjectCountsAsync(projectScope, cancellationToken);
+        var actions = await actionRepository.CountByStatusAsync(actionScope, cancellationToken);
+        return Result.Success(new DashboardOverviewDto(SummaryOf(projects, actions), ChartsOf(projects)));
+    }
+
+    private static DashboardSummaryDto SummaryOf(IReadOnlyList<ProjectStatusCount> projects, IReadOnlyList<ActionStatusCount> actions)
+    {
         var total = projects.Sum(row => row.Count);
         var active = projects.Where(IsActive).Sum(row => row.Count);
         var percentage = total == 0 ? 0 : (int)Math.Round(active * 100d / total, MidpointRounding.AwayFromZero);
 
-        return Result.Success(new DashboardSummaryDto(
+        return new DashboardSummaryDto(
             total, actions.Sum(row => row.Count), active, percentage,
-            actions.Where(row => row.Status != ActionStatus.Completed).Sum(row => row.Count)));
+            actions.Where(row => row.Status != ActionStatus.Completed).Sum(row => row.Count));
     }
 
-    public async Task<Result<DashboardChartsDto>> GetChartsAsync(PortfolioQuery query, CancellationToken cancellationToken)
+    // The chart's own categories (the same numbers it showed before): "in progress" is the active projects.
+    private static DashboardChartsDto ChartsOf(IReadOnlyList<ProjectStatusCount> projects)
     {
-        var (projectScope, _) = await ScopesAsync(query, cancellationToken);
-        var projects = await ProjectCountsAsync(projectScope, cancellationToken);
         int Count(Func<ProjectStatusCount, bool> match) => projects.Where(match).Sum(row => row.Count);
-
-        // The chart's own categories (the same numbers it showed before): "in progress" is the active projects.
-        return Result.Success(new DashboardChartsDto(
+        return new DashboardChartsDto(
         [
             new("InProgress", Count(IsActive)),
             new("Planning", Count(row => row.Status == ProjectStatus.Draft)),
             new("Completed", Count(row => row.Status == ProjectStatus.Completed)),
             new("OnHold", Count(row => row.Status == ProjectStatus.OnHold))
-        ]));
+        ]);
+    }
+
+    public async Task<Result<DashboardChartsDto>> GetChartsAsync(PortfolioQuery query, CancellationToken cancellationToken)
+    {
+        var (projectScope, _) = await ScopesAsync(query, cancellationToken);
+        return Result.Success(ChartsOf(await ProjectCountsAsync(projectScope, cancellationToken)));
     }
 
     /// <summary>
@@ -64,13 +81,12 @@ public sealed class PortfolioDashboardService(
     public async Task<Result<DashboardDailyAgendaDto>> GetDailyAgendaAsync(PortfolioQuery query, DateOnly day, CancellationToken cancellationToken)
     {
         var (projectScope, actionScope) = await ScopesAsync(query, cancellationToken);
-        var projectsTask = projectRepository.ListRunningOnAsync(projectScope, day, DailyAgendaLimit, cancellationToken);
-        var actionsTask = actionRepository.ListRunningOnAsync(actionScope, day, DailyAgendaLimit, cancellationToken);
-        await Task.WhenAll(projectsTask, actionsTask);
+        // One after the other (one pooled connection at a time per request): see GetSummaryAsync.
+        var projectsOnDay = await projectRepository.ListRunningOnAsync(projectScope, day, DailyAgendaLimit, cancellationToken);
+        var actionsOnDay = await actionRepository.ListRunningOnAsync(actionScope, day, DailyAgendaLimit, cancellationToken);
 
         // A project left "pending" after its approval was decided is shown as it really is (same repair as the project lists, checked
         // for all the pending ones shown together).
-        var projectsOnDay = projectsTask.Result;
         var pending = projectsOnDay.Items.Where(row => row.ApprovalStatus == ApprovalStatus.PendingApproval).Select(row => row.Id).ToList();
         if (pending.Count > 0 && projectService is not null && await projectService.SyncApprovalsAsync(pending, cancellationToken) > 0)
         {
@@ -78,7 +94,6 @@ public sealed class PortfolioDashboardService(
         }
 
         var projects = projectsOnDay.Items.Select(row => new DashboardAgendaProjectDto(row.Id, row.Name, row.Status, row.StartDate, row.EndDate)).ToList();
-        var actionsOnDay = actionsTask.Result;
         var actions = actionsOnDay.Items
             .Select(row => new DashboardAgendaActionDto(row.Id, row.Title, row.Status, row.StartDate, row.EndDate))
             .ToList();

@@ -77,6 +77,9 @@ public sealed record DashboardStatusCountDto(string Status, int Count);
 /// <summary>The dashboard's charts (today the one chart: how the visible projects divide by work status).</summary>
 public sealed record DashboardChartsDto(IReadOnlyList<DashboardStatusCountDto> ProjectsByStatus);
 
+/// <summary>The cards and the chart together: one request, one count of the visible projects by status that both are drawn from.</summary>
+public sealed record DashboardOverviewDto(DashboardSummaryDto Summary, DashboardChartsDto Charts);
+
 public sealed record DashboardAgendaProjectDto(
     Guid Id, string Name, Nexus.ProjectManagement.Core.Domain.ProjectStatus Status, DateOnly? StartDate, DateOnly? EndDate);
 

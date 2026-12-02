@@ -17,6 +17,15 @@ public interface IAgileTaskRepository
     Task<IReadOnlyList<AgileTask>> ListAssignedAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This task repository cannot list a user's tasks.");
 
+    /// <summary>
+    /// Only the (id, project) of the user's tasks that are new (to do) or overdue (past their due date, not done) - chosen by the database,
+    /// nothing tracked. The default asks <see cref="ListAssignedAsync"/> and filters here.
+    /// </summary>
+    async Task<IReadOnlyList<(Guid Id, Guid ProjectId)>> ListDueAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken) =>
+        (await ListAssignedAsync(tenantId, userId, cancellationToken))
+            .Where(task => task.Status == AgileTaskStatus.ToDo || (task.DueDate < today && task.Status != AgileTaskStatus.Done))
+            .Select(task => (task.Id, task.ProjectId)).ToList();
+
     Task AddAsync(AgileTask task, CancellationToken cancellationToken);
     Task RemoveAsync(AgileTask task, CancellationToken cancellationToken);
 }

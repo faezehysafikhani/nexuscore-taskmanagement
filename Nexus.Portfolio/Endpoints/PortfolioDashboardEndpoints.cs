@@ -17,6 +17,14 @@ public static class PortfolioDashboardEndpoints
     {
         var group = app.MapGroup("/api/project-management/dashboard").WithTags("Dashboard").RequireAuthorization(PortfolioPermissions.View);
 
+        // The cards and the chart in one request (the page asks this one): see IPortfolioDashboardService.GetOverviewAsync.
+        group.MapGet("/overview", async (
+                ICurrentUserContext currentUser, IAuthorizationService authorization, HttpContext httpContext,
+                IPortfolioDashboardService service, CancellationToken cancellationToken) =>
+            await QueryOf(currentUser, authorization, httpContext) is { } query
+                ? (await service.GetOverviewAsync(query, cancellationToken)).ToApiResult()
+                : Results.Unauthorized());
+
         group.MapGet("/summary", async (
                 ICurrentUserContext currentUser, IAuthorizationService authorization, HttpContext httpContext,
                 IPortfolioDashboardService service, CancellationToken cancellationToken) =>

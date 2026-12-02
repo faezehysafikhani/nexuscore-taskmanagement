@@ -14,24 +14,15 @@ public sealed class WaterfallTaskCenterCountSource(
 {
     public async Task<int> CountAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken)
     {
-        var activities = await activityRepository.ListAssignedLeavesAsync(tenantId, userId, cancellationToken);
-        var due = activities
-            .Where(activity => activity.ActualProgress == 0 || (activity.EndDate < today && activity.ActualProgress < 100))
-            .ToList();
+        // The database picks the due activities (ids only, nothing tracked), and the approved projects among theirs are found in ONE query
+        // (this used to read every project of them one by one, whole and tracked).
+        var due = await activityRepository.ListDueLeavesAsync(tenantId, userId, today, cancellationToken);
         if (due.Count == 0)
         {
             return 0;
         }
 
-        var approvedProjects = new HashSet<Guid>();
-        foreach (var projectId in due.Select(activity => activity.ProjectId).Distinct())
-        {
-            var project = await projectRepository.GetByIdAsync(projectId, cancellationToken);
-            if (project is not null && project.TenantId == tenantId && project.ApprovalStatus == ApprovalStatus.Approved)
-            {
-                approvedProjects.Add(projectId);
-            }
-        }
+        var approvedProjects = await projectRepository.ListApprovedIdsAsync(tenantId, due.Select(activity => activity.ProjectId).Distinct().ToList(), cancellationToken);
 
         if (approvedProjects.Count == 0)
         {

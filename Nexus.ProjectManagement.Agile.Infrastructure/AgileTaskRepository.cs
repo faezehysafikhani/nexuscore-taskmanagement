@@ -31,6 +31,13 @@ public sealed class AgileTaskRepository(AgileDbContext dbContext, NexusCore.Shar
     public async Task<IReadOnlyList<AgileTask>> ListAssignedAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
         await dbContext.AgileTasks.Where(task => task.TenantId == tenantId && task.ResponsibleUserId == userId).ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<(Guid Id, Guid ProjectId)>> ListDueAsync(Guid tenantId, Guid userId, DateOnly today, CancellationToken cancellationToken) =>
+        (await dbContext.AgileTasks.AsNoTracking()
+            .Where(task => task.TenantId == tenantId && task.ResponsibleUserId == userId)
+            .Where(task => task.Status == AgileTaskStatus.ToDo || (task.DueDate < today && task.Status != AgileTaskStatus.Done))
+            .Select(task => new { task.Id, task.ProjectId })
+            .ToListAsync(cancellationToken)).Select(row => (row.Id, row.ProjectId)).ToList();
+
     public async Task AddAsync(AgileTask task, CancellationToken cancellationToken)
     {
         await dbContext.AgileTasks.AddAsync(task, cancellationToken);

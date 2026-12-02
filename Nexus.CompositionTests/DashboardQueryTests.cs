@@ -169,6 +169,30 @@ public sealed class DashboardQueryTests : IDisposable
             charts.ProjectsByStatus.Select(slice => (slice.Status, slice.Count)).ToArray());
     }
 
+    [Fact]
+    public async Task Overview_IsTheCardsAndTheChartTogether_ForEveryoneTheSameAsAskingSeparately()
+    {
+        AddProject("running", Me);
+        AddProject("paused", Me, status: ProjectStatus.OnHold);
+        AddProject("draft", Me, approved: false);
+        AddProject("done", Someone, status: ProjectStatus.Completed);
+        AddProject("hidden from me", Someone);
+        AddAction("open", Me, status: ActionStatus.Open);
+        AddAction("finished", Me, status: ActionStatus.Completed);
+        AddAction("not mine", Someone, status: ActionStatus.Open);
+        var service = Service();
+
+        foreach (var query in new[] { AsUser(Me, viewAll: true), AsUser(Me), AsUser(Guid.NewGuid()) })
+        {
+            var overview = (await service.GetOverviewAsync(query, default)).Value!;
+            var summary = (await service.GetSummaryAsync(query, default)).Value!;
+            var charts = (await service.GetChartsAsync(query, default)).Value!;
+
+            Assert.Equal(summary, overview.Summary);
+            Assert.Equal(charts.ProjectsByStatus.Select(s => (s.Status, s.Count)), overview.Charts.ProjectsByStatus.Select(s => (s.Status, s.Count)));
+        }
+    }
+
     // ----------------------------------------------------------------- who sees what
 
     [Fact]

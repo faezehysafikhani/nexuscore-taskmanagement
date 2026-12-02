@@ -135,6 +135,15 @@ public sealed class ProjectRepository(ProjectManagementCoreDbContext dbContext, 
             && project.Status != ProjectStatus.Completed && project.Status != ProjectStatus.Archived
             && project.EndDate < today, cancellationToken);
 
+    public async Task<IReadOnlySet<Guid>> ListApprovedIdsAsync(Guid tenantId, IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken)
+    {
+        var wanted = projectIds.ToArray();
+        return (await dbContext.Projects.AsNoTracking()
+            .Where(project => project.TenantId == tenantId && project.ApprovalStatus == ApprovalStatus.Approved && wanted.Contains(project.Id))
+            .Select(project => project.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+    }
+
     public async Task<IReadOnlyList<Guid>> ListPendingIdsAsync(ProjectVisibilityScope scope, CancellationToken cancellationToken) =>
         await Visible(scope)
             .Where(project => project.ApprovalStatus == ApprovalStatus.PendingApproval)
