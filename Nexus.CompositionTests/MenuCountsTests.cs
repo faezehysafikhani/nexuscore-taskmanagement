@@ -325,4 +325,48 @@ public sealed class MenuCountsTests
 
         Assert.Equal(1, result.Value!.OverdueProjects);
     }
+
+    // ----------------------------------------------------------------- the words the portfolio prints
+
+    private sealed class Names(Dictionary<Guid, string> units, Dictionary<Guid, string> people) : IPortfolioNames
+    {
+        public List<Guid> AskedUnits { get; } = [];
+        public List<Guid> AskedPeople { get; } = [];
+        public Task<IReadOnlyDictionary<Guid, string>> UnitPathsAsync(Guid tenantId, IReadOnlyCollection<Guid> unitIds, CancellationToken ct)
+        {
+            AskedUnits.AddRange(unitIds);
+            return Task.FromResult<IReadOnlyDictionary<Guid, string>>(units);
+        }
+
+        public Task<IReadOnlyDictionary<Guid, string>> PersonLabelsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+        {
+            AskedPeople.AddRange(userIds);
+            return Task.FromResult<IReadOnlyDictionary<Guid, string>>(people);
+        }
+    }
+
+    [Fact]
+    public async Task PortfolioOverview_RowsCarryTheirUnitAndPersonWords_SoThePageNeedsNoUnitTreeOrUserList()
+    {
+        var unit = Guid.NewGuid();
+        var project = NewProject(ProjectType.Waterfall, approved: true, manager: Me);
+        project.UpdateDetails(project.Name, project.Code, Me, Me, unit, null, project.StartDate, project.EndDate, null, null, null, null, null, null, null);
+        var action = NewAction(Me, ActionStatus.Open, Today);
+        var names = new Names(
+            new() { [unit] = "پست بانک > فناوری", [action.OrganizationUnitId] = "پست بانک > مالی" },
+            new() { [Me] = "0012345679", [Guid.NewGuid()] = "someone not on the page" });
+        var service = new PortfolioService(new FakeProjects(project), new FakeActions(action), names: names);
+
+        var overview = (await service.GetOverviewAsync(new PortfolioQuery(Tenant, Me, true, null, null), CancellationToken.None)).Value!;
+
+        var row = Assert.Single(overview.Projects);
+        Assert.Equal("پست بانک > فناوری", row.UnitPath);
+        Assert.Equal("0012345679", row.ManagerLabel);
+        var actionRow = Assert.Single(overview.Actions);
+        Assert.Equal("پست بانک > مالی", actionRow.UnitPath);
+        Assert.Equal("0012345679", actionRow.ResponsibleLabel);
+        Assert.Equal(2, names.AskedUnits.Count);   // only the units that are listed, once each
+        Assert.Equal([Me], names.AskedPeople);     // only the people who are listed, once each
+    }
 }
+

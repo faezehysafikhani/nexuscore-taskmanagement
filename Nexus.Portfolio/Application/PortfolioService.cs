@@ -23,7 +23,8 @@ public sealed class PortfolioService(
     IEnumerable<IVisibilityProvider>? visibilityProviders = null,
     IVisibilityRules? visibilityRules = null,
     IProjectMembershipReader? membershipReader = null,
-    IProjectService? projectService = null) : IPortfolioService
+    IProjectService? projectService = null,
+    IPortfolioNames? names = null) : IPortfolioService
 {
     public async Task<Result<PortfolioResultDto>> GetPortfolioAsync(PortfolioQuery query, CancellationToken cancellationToken)
     {
@@ -123,6 +124,25 @@ public sealed class PortfolioService(
             .Select(action => new PortfolioOverviewAction(
                 action.Id, action.Title, action.Status, action.StartDate, action.EndDate, action.OrganizationUnitId, action.ResponsibleUserId))
             .ToList();
+
+        // The words the page prints for the unit and the person of each row, so it needs neither the unit tree nor the user list.
+        if (names is not null)
+        {
+            var unitIds = projects.Select(p => p.OrganizationUnitId).Concat(actions.Select(a => (Guid?)a.OrganizationUnitId)).OfType<Guid>().Distinct().ToList();
+            var userIds = projects.Select(p => p.ManagerUserId).Concat(actions.Select(a => a.ResponsibleUserId)).OfType<Guid>().Distinct().ToList();
+            var unitPaths = await names.UnitPathsAsync(query.TenantId, unitIds, cancellationToken);
+            var labels = await names.PersonLabelsAsync(userIds, cancellationToken);
+            projects = projects.Select(p => p with
+            {
+                UnitPath = p.OrganizationUnitId is { } unit ? unitPaths.GetValueOrDefault(unit) : null,
+                ManagerLabel = p.ManagerUserId is { } manager ? labels.GetValueOrDefault(manager) : null
+            }).ToList();
+            actions = actions.Select(a => a with
+            {
+                UnitPath = unitPaths.GetValueOrDefault(a.OrganizationUnitId),
+                ResponsibleLabel = a.ResponsibleUserId is { } responsible ? labels.GetValueOrDefault(responsible) : null
+            }).ToList();
+        }
 
         return Result.Success(new PortfolioOverviewDto(projects, actions));
     }

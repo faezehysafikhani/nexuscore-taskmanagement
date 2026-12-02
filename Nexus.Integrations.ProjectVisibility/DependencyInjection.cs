@@ -16,6 +16,7 @@ public static class DependencyInjection
         services.AddScoped<IVisibilityProvider, OrganizationUnitManagerVisibilityProvider>();
         services.AddScoped<IVisibilityProvider, PendingApprovalVisibilityProvider>();
         services.AddScoped<IProjectMembershipReader, TeamProjectMembershipReader>();
+        services.AddScoped<Nexus.ProjectManagement.Core.Application.IPortfolioNames, PortfolioNames>();
         return services;
     }
 }

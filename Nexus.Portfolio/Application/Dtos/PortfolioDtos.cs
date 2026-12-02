@@ -39,7 +39,7 @@ public sealed record PortfolioQuery(
     string? Priority = null);
 
 
-/// <summary>One project row of the portfolio page: only what the page shows, filters, groups and decides its buttons by.
+/// <summary>One project row of the portfolio page: only what the page shows, filters, groups and decides its buttons by (with the words it prints for the unit and the manager).
 /// <c>IsTeamMember</c> says whether the caller is on the project's team (the page lets team members edit).</summary>
 public sealed record PortfolioOverviewProject(
     Guid Id, string Name, string Code,
@@ -48,14 +48,16 @@ public sealed record PortfolioOverviewProject(
     NexusCore.Application.Approvals.ApprovalStatus ApprovalStatus,
     DateOnly? StartDate, DateOnly? EndDate,
     Guid? OrganizationUnitId, Guid? ManagerUserId, Guid? OwnerUserId,
-    bool IsTeamMember);
+    bool IsTeamMember,
+    string? UnitPath = null, string? ManagerLabel = null);
 
 /// <summary>One action row of the portfolio page: only what the page shows, filters and groups by.</summary>
 public sealed record PortfolioOverviewAction(
     Guid Id, string Title,
     Nexus.Actions.Domain.ActionStatus Status,
     DateOnly? StartDate, DateOnly? EndDate,
-    Guid OrganizationUnitId, Guid? ResponsibleUserId);
+    Guid OrganizationUnitId, Guid? ResponsibleUserId,
+    string? UnitPath = null, string? ResponsibleLabel = null);
 
 /// <summary>Everything the portfolio page needs, in one answer: the projects (archived ones left out) and actions the caller may see.</summary>
 public sealed record PortfolioOverviewDto(IReadOnlyList<PortfolioOverviewProject> Projects, IReadOnlyList<PortfolioOverviewAction> Actions);
