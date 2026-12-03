@@ -1,7 +1,9 @@
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Progress.Application.Dtos;
 using Nexus.ProjectManagement.Progress.Domain;
+using Nexus.ProjectManagement.Progress.Permissions;
 using NexusCore.Application.Approvals;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Progress.Application;
@@ -13,13 +15,15 @@ public sealed class DelayReasonService(
     IDelayReasonRepository repository,
     IProgressUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    IProjectOwnershipAuthorizer? ownership = null) : IDelayReasonService
+    IProjectOwnershipAuthorizer? ownership = null,
+    IScopedPermissionAuthorizer? permissions = null) : IDelayReasonService
 {
     public const string SubjectType = "DelayReason";
 
     public async Task<Result<IReadOnlyList<DelayReasonDto>>> ListForProjectsAsync(ListDelayReasonsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose delay reasons the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), DelayReasonPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<DelayReasonDto>>([]);
@@ -31,6 +35,11 @@ public sealed class DelayReasonService(
 
     public async Task<Result<IReadOnlyList<DelayReasonDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, DelayReasonPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<DelayReasonDto>>(notAllowed);
+        }
+
         var reasons = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<DelayReasonDto>>(reasons.Select(ToDto).ToList());
     }
@@ -38,13 +47,26 @@ public sealed class DelayReasonService(
     public async Task<Result<DelayReasonDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var reason = await repository.GetByIdAsync(id, cancellationToken);
-        return reason is null
-            ? Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."))
-            : Result.Success(ToDto(reason));
+        if (reason is null)
+        {
+            return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DelayReasonDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(reason));
     }
 
     public async Task<Result<DelayReasonDto>> CreateAsync(CreateDelayReasonRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, DelayReasonPermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DelayReasonDto>(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<DelayReasonDto>(denied);
@@ -69,6 +91,11 @@ public sealed class DelayReasonService(
         if (reason is null)
         {
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DelayReasonDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
@@ -100,6 +127,11 @@ public sealed class DelayReasonService(
             return Result.Failure(Error.NotFound("Delay reason not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -123,6 +155,11 @@ public sealed class DelayReasonService(
         if (reason is null)
         {
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DelayReasonDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)

@@ -35,6 +35,10 @@ using Nexus.ProjectManagement.Documents.Endpoints;
 using Nexus.ProjectManagement.Documents.Infrastructure;
 using Nexus.ProjectManagement.Documents.Permissions;
 using Nexus.ProjectManagement.Kpi;
+using Nexus.ProjectManagement.Progress;
+using Nexus.ProjectManagement.Progress.Endpoints;
+using Nexus.ProjectManagement.Progress.Infrastructure;
+using Nexus.ProjectManagement.Progress.Permissions;
 using Nexus.ProjectManagement.Kpi.Endpoints;
 using Nexus.ProjectManagement.Kpi.Infrastructure;
 using Nexus.ProjectManagement.Kpi.Permissions;
@@ -116,6 +120,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProjectKpiInfrastructure(configuration);
         builder.Services.AddProjectDocuments();
         builder.Services.AddProjectDocumentsInfrastructure(configuration);
+        builder.Services.AddProgressManagement();
+        builder.Services.AddProgressManagementInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -127,6 +133,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<DeliverablesDbContext>(builder.Services);
         UseInMemory<KpiDbContext>(builder.Services);
         UseInMemory<ProjectDocumentsDbContext>(builder.Services);
+        UseInMemory<ProgressDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -158,6 +165,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapDeliverableEndpoints();
         _app.MapKpiEndpoints();
         _app.MapProjectDocumentEndpoints();
+        _app.MapProgressEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -429,6 +437,20 @@ public static class ProjectScopedModules
                 "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
                 "GET /{id:guid}/download", "GET /{id:guid}/versions", "POST /{id:guid}/versions", "GET /{id:guid}/versions/{versionNumber:int}/download",
                 "GET /{id:guid}/summary", "GET /{id:guid}/relevance",
+            ],
+        },
+        new("DelayReasons", "/api/project-management/delay-reasons",
+            DelayReasonPermissions.View, DelayReasonPermissions.Create, DelayReasonPermissions.Edit, DelayReasonPermissions.Delete,
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new
+            {
+                tenantId = tenant, projectId = project, registerDate = "2026-10-12", rootCause = "Other", description = "Late supplier", timeImpactDays = 5,
+            })),
+            new { registerDate = "2026-10-12", rootCause = "Funding", description = "Changed" },
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit)
+        {
+            KnownRoutes =
+            [
+                "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
             ],
         },
     ];
