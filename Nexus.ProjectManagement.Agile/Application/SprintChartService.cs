@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Agile.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using NexusCore.SharedKernel.Results;
 
@@ -7,7 +9,8 @@ public sealed class SprintChartService(
     ISprintRepository sprintRepository,
     ISprintEventRepository eventRepository,
     TimeProvider timeProvider,
-    IAgileTaskRepository? taskRepository = null) : ISprintChartService
+    IAgileTaskRepository? taskRepository = null,
+    IScopedPermissionAuthorizer? permissions = null) : ISprintChartService
 {
     public const int DefaultVelocitySprints = 5;
     public const int MaxVelocitySprints = 50;
@@ -20,12 +23,22 @@ public sealed class SprintChartService(
             return Result.Failure<SprintBurnDto>(Error.NotFound("Sprint not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintBurnDto>(notAllowed);
+        }
+
         var events = await eventRepository.ListBySprintAsync(sprint.ProjectId, sprint.Number, cancellationToken);
         return SprintCharts.Burn(sprint, events, metric, DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime));
     }
 
     public async Task<Result<ProjectSprintProgressDto>> GetProjectProgressAsync(Guid projectId, ChartMetric metric, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectSprintProgressDto>(notAllowed);
+        }
+
         if (taskRepository is null)
         {
             return Result.Failure<ProjectSprintProgressDto>(Error.Conflict("Agile tasks are not available."));
@@ -56,6 +69,11 @@ public sealed class SprintChartService(
 
     public async Task<Result<VelocityDto>> GetVelocityAsync(Guid projectId, int lastSprints, ChartMetric metric, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<VelocityDto>(notAllowed);
+        }
+
         if (lastSprints < 1 || lastSprints > MaxVelocitySprints)
         {
             return Result.Failure<VelocityDto>(Error.Validation($"sprints must be between 1 and {MaxVelocitySprints}."));

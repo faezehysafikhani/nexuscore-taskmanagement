@@ -2,6 +2,11 @@ using NexusCore.Application.Identity.Permissions;
 
 namespace Nexus.ProjectManagement.Agile.Permissions;
 
+/// <summary>
+/// Every permission here is decided in one project (<see cref="PermissionScope.Project"/>): the Agile services ask the project's roles
+/// before each operation. In a host that has not installed project roles the scope is not in force and these stay ordinary
+/// organization-wide permissions.
+/// </summary>
 public static class AgilePermissions
 {
     public const string View = "AgileTasks.View";
@@ -18,13 +23,13 @@ public static class AgilePermissions
 
     public static IReadOnlyList<PermissionDefinition> All { get; } =
     [
-        new(View, "AgilePlanning", "مشاهده بورد وظایف چابک"),
-        new(Create, "AgilePlanning", "ایجاد وظیفه چابک"),
-        new(Edit, "AgilePlanning", "ویرایش وظایف چابک"),
-        new(Delete, "AgilePlanning", "حذف وظایف چابک"),
-        new(Submit, "AgilePlanning", "ارسال وظایف چابک برای تأیید"),
-        new(SubmitStatus, "AgilePlanning", "ارسال درخواست تغییر وضعیت وظیفه چابک برای تأیید"),
-        new(ManageSprints, "AgilePlanning", "مدیریت اسپرینت‌ها: ایجاد، شروع، پایان و تخصیص وظایف")
+        new(View, "AgilePlanning", "مشاهده بورد وظایف چابک", PermissionScope.Project),
+        new(Create, "AgilePlanning", "ایجاد وظیفه چابک", PermissionScope.Project),
+        new(Edit, "AgilePlanning", "ویرایش وظایف چابک", PermissionScope.Project),
+        new(Delete, "AgilePlanning", "حذف وظایف چابک", PermissionScope.Project),
+        new(Submit, "AgilePlanning", "ارسال وظایف چابک برای تأیید", PermissionScope.Project),
+        new(SubmitStatus, "AgilePlanning", "ارسال درخواست تغییر وضعیت وظیفه چابک برای تأیید", PermissionScope.Project),
+        new(ManageSprints, "AgilePlanning", "مدیریت اسپرینت‌ها: ایجاد، شروع، پایان و تخصیص وظایف", PermissionScope.Project)
     ];
 }
 

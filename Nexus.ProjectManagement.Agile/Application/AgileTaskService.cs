@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Agile.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using Nexus.ProjectManagement.Agile.Domain;
 using NexusCore.Application.Approvals;
@@ -11,10 +13,16 @@ public sealed class AgileTaskService(
     IApprovalRequester approvalRequester,
     ISprintRepository sprintRepository,
     IAgileChecklistRepository checklistRepository,
-    SprintTracker sprintTracker) : IAgileTaskService
+    SprintTracker sprintTracker,
+    IScopedPermissionAuthorizer? permissions = null) : IAgileTaskService
 {
     public async Task<Result<IReadOnlyList<AgileTaskDto>>> ListByProjectAsync(Guid projectId, int? sprintNumber, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<AgileTaskDto>>(notAllowed);
+        }
+
         var tasks = await repository.ListByProjectAsync(projectId, sprintNumber, cancellationToken);
         return Result.Success<IReadOnlyList<AgileTaskDto>>(tasks.Select(ToDto).ToList());
     }
@@ -22,7 +30,8 @@ public sealed class AgileTaskService(
     public async Task<Result<IReadOnlyList<AgileTaskDto>>> ListForProjectsAsync(ListAgileForProjectsRequest request, CancellationToken cancellationToken)
     {
         var all = new List<AgileTaskDto>();
-        foreach (var projectId in request.ProjectIds.Distinct())
+        // Only the projects whose tasks the person may see; the others are left out rather than failing the list.
+        foreach (var projectId in await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), AgilePermissions.View, cancellationToken))
         {
             all.AddRange((await repository.ListByProjectAsync(projectId, null, cancellationToken)).Select(ToDto));
         }
@@ -33,13 +42,26 @@ public sealed class AgileTaskService(
     public async Task<Result<AgileTaskDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var task = await repository.GetByIdAsync(id, cancellationToken);
-        return task is null
-            ? Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."))
-            : Result.Success(ToDto(task));
+        if (task is null)
+        {
+            return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(task));
     }
 
     public async Task<Result<AgileTaskDto>> CreateAsync(CreateAgileTaskRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, AgilePermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Title))
         {
             return Result.Failure<AgileTaskDto>(Error.Validation("Title is required."));
@@ -69,6 +91,11 @@ public sealed class AgileTaskService(
         if (task is null)
         {
             return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
         }
 
         if (string.IsNullOrWhiteSpace(request.Title))
@@ -109,6 +136,11 @@ public sealed class AgileTaskService(
             return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
         var before = TaskSprintState.Of(task);
         task.SetStoryPoints(request.StoryPoints);
         await sprintTracker.RecordChangeAsync(task.TenantId, task.ProjectId, task.Id, before, TaskSprintState.Of(task), cancellationToken);
@@ -116,12 +148,24 @@ public sealed class AgileTaskService(
         return Result.Success(ToDto(task));
     }
 
-    public async Task<Result<AgileTaskDto>> ChangeStatusAsync(Guid id, ChangeAgileTaskStatusRequest request, CancellationToken cancellationToken)
+    public Task<Result<AgileTaskDto>> ChangeStatusAsync(Guid id, ChangeAgileTaskStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeStatusCoreAsync(id, request, askPermission: true, cancellationToken);
+
+    public Task<Result<AgileTaskDto>> ApplyVerifiedStatusAsync(Guid id, ChangeAgileTaskStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeStatusCoreAsync(id, request, askPermission: false, cancellationToken);
+
+    private async Task<Result<AgileTaskDto>> ChangeStatusCoreAsync(Guid id, ChangeAgileTaskStatusRequest request, bool askPermission, CancellationToken cancellationToken)
     {
         var task = await repository.GetByIdAsync(id, cancellationToken);
         if (task is null)
         {
             return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (askPermission
+            && await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
         }
 
         var before = TaskSprintState.Of(task);
@@ -143,6 +187,11 @@ public sealed class AgileTaskService(
         if (task is null)
         {
             return Result.Failure(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
         }
 
         // The task's checklist goes with it, and a sprint that counted it no longer does.
@@ -179,6 +228,11 @@ public sealed class AgileTaskService(
         if (task is null)
         {
             return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
         }
 
         var subject = new ApprovalSubject("AgileTask", task.Id, task.TenantId, ScopeType: "Project", ScopeId: task.ProjectId);

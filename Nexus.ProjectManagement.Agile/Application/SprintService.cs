@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Agile.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using Nexus.ProjectManagement.Agile.Domain;
 using NexusCore.SharedKernel.Results;
@@ -9,10 +11,16 @@ public sealed class SprintService(
     ISprintEventRepository eventRepository,
     IAgileTaskRepository taskRepository,
     IAgileUnitOfWork unitOfWork,
-    SprintTracker tracker) : ISprintService
+    SprintTracker tracker,
+    IScopedPermissionAuthorizer? permissions = null) : ISprintService
 {
     public async Task<Result<IReadOnlyList<SprintDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<SprintDto>>(notAllowed);
+        }
+
         var sprints = await sprintRepository.ListByProjectAsync(projectId, cancellationToken);
         var tasks = await taskRepository.ListByProjectAsync(projectId, null, cancellationToken);
         return Result.Success<IReadOnlyList<SprintDto>>(sprints.OrderBy(s => s.Number).Select(s => ToDto(s, tasks)).ToList());
@@ -21,7 +29,8 @@ public sealed class SprintService(
     public async Task<Result<IReadOnlyList<SprintDto>>> ListForProjectsAsync(ListAgileForProjectsRequest request, CancellationToken cancellationToken)
     {
         var all = new List<SprintDto>();
-        foreach (var projectId in request.ProjectIds.Distinct())
+        // Only the projects whose sprints the person may see; the others are left out rather than failing the list.
+        foreach (var projectId in await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), AgilePermissions.View, cancellationToken))
         {
             all.AddRange((await ListByProjectAsync(projectId, cancellationToken)).Value!);
         }
@@ -31,6 +40,11 @@ public sealed class SprintService(
 
     public async Task<Result<IReadOnlyList<SprintDto>>> SetCountAsync(SetSprintCountRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<SprintDto>>(notAllowed);
+        }
+
         if (request.Count is < 0 or > MaxSprintCount)
         {
             return Result.Failure<IReadOnlyList<SprintDto>>(Error.Validation($"The number of sprints must be between 0 and {MaxSprintCount}."));
@@ -79,6 +93,12 @@ public sealed class SprintService(
     public async Task<Result<SprintDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var sprint = await sprintRepository.GetByIdAsync(id, cancellationToken);
+        if (sprint is not null
+            && await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
+        }
+
         return sprint is null
             ? Result.Failure<SprintDto>(Error.NotFound("Sprint not found."))
             : Result.Success(await ToDtoAsync(sprint, cancellationToken));
@@ -86,6 +106,11 @@ public sealed class SprintService(
 
     public async Task<Result<SprintDto>> CreateAsync(CreateSprintRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
+        }
+
         var dateError = ValidateDates(request.StartDate, request.EndDate);
         if (dateError is not null)
         {
@@ -108,6 +133,11 @@ public sealed class SprintService(
         if (sprint is null)
         {
             return Result.Failure<SprintDto>(Error.NotFound("Sprint not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
         }
 
         if (sprint.Status == SprintStatus.Completed)
@@ -137,6 +167,11 @@ public sealed class SprintService(
         if (sprint is null)
         {
             return Result.Failure<SprintDto>(Error.NotFound("Sprint not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
         }
 
         if (sprint.Status != SprintStatus.Planned)
@@ -175,6 +210,11 @@ public sealed class SprintService(
         if (sprint is null)
         {
             return Result.Failure<CompleteSprintResultDto>(Error.NotFound("Sprint not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<CompleteSprintResultDto>(notAllowed);
         }
 
         if (sprint.Status != SprintStatus.Active)
@@ -224,6 +264,11 @@ public sealed class SprintService(
             return Result.Failure(Error.NotFound("Sprint not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         if (sprint.Status != SprintStatus.Planned)
         {
             return Result.Failure(Error.Conflict("Only a planned sprint can be deleted; an active or completed one is part of the project's history."));
@@ -246,6 +291,11 @@ public sealed class SprintService(
         if (sprint is null)
         {
             return Result.Failure<SprintDto>(Error.NotFound("Sprint not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
         }
 
         if (sprint.Status == SprintStatus.Completed)
@@ -282,6 +332,11 @@ public sealed class SprintService(
         if (sprint is null)
         {
             return Result.Failure<SprintDto>(Error.NotFound("Sprint not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SprintDto>(notAllowed);
         }
 
         if (sprint.Status == SprintStatus.Completed)

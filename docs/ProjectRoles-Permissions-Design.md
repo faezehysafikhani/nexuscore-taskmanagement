@@ -307,3 +307,13 @@ HasAsync(user, projectId, permission):
 - **تست:** `WaterfallHttpTests` جدول مسیر به مسیر دارد. برای هر دسترسی یک سازمان تازه ساخته می‌شود که قالب «عضو» در آن فقط همان دسترسی را دارد، و تست می‌سنجد که دقیقاً مسیرهای همان دسترسی باز باشند. تور ایمنی Waterfall را با `ProjectScopedRouteSet` می‌شناسد.
 
 **وضعیت مهاجرت:** Risk، Stakeholder، Deliverables، Kpi، Documents، دلایل تأخیر، History، Team، گزارش پیشرفت، Waterfall. باقی‌مانده: Agile، Contracts (روش ادغام تأیید شد)، و ویرایش، ارسال و بایگانی پروژه در Core.
+
+
+## ۱۹. Agile (انجام‌شده)
+
+- هفت دسترسی Agile `Project` شدند و ۳۴ مسیر در ۵ سرویس (تسک، بورد و چک‌لیست، اسپرینت، نمودارها، درخواست تغییر وضعیت) به‌علاوه‌ی مسیر بدون سرویس `generate` بررسی دارند.
+- **مسیر تأییدشده:** `IAgileTaskService.ApplyVerifiedStatusAsync` بدون پرسیدن `AgileTasks.Edit` وضعیت را عوض می‌کند. این را handler تأیید درخواست وضعیت صدا می‌زند (تأییدکننده لازم نیست در پروژه نقش داشته باشد)، و همچنین سرویس درخواست وضعیت وقتی تأیید مستقیم است (گزارش‌دهنده `AgileStatus.Submit` را دارد و لازم نیست `Edit` داشته باشد). همان الگوی Risk است. `AgileVerifiedStatusTests` این را می‌سنجد.
+- منبع پیشرفت پروژه و شمارنده‌ی کارتابل Agile مستقیم از مخزن می‌خوانند و تغییری نکرده‌اند.
+- تست‌های HTTP مسیر به مسیر Waterfall و Agile حالا از ابزار مشترک `ProjectRouteTable` استفاده می‌کنند.
+
+**وضعیت مهاجرت:** Risk، Stakeholder، Deliverables، Kpi، Documents، دلایل تأخیر، History، Team، گزارش پیشرفت، Waterfall، Agile. باقی‌مانده: Contracts (روش ادغام تأیید شد) و ویرایش، ارسال و بایگانی پروژه در Core.

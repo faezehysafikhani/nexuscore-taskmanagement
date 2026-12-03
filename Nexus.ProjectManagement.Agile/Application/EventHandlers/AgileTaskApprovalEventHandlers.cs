@@ -65,7 +65,8 @@ public sealed class AgileTaskStatusApprovalGrantedHandler(
 
         submission.Approve();
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await tasks.ChangeStatusAsync(submission.TaskId, new Dtos.ChangeAgileTaskStatusRequest(submission.SubmittedStatus), cancellationToken);
+        // The approver decides this report; they are not necessarily in the project, so the per-project edit permission is not asked.
+        await tasks.ApplyVerifiedStatusAsync(submission.TaskId, new Dtos.ChangeAgileTaskStatusRequest(submission.SubmittedStatus), cancellationToken);
     }
 }
 

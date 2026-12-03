@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Agile.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using Nexus.ProjectManagement.Agile.Domain;
 using NexusCore.SharedKernel.Results;
@@ -8,7 +10,8 @@ public sealed class AgileBoardService(
     IAgileTaskRepository taskRepository,
     IAgileChecklistRepository checklistRepository,
     IAgileUnitOfWork unitOfWork,
-    SprintTracker tracker) : IAgileBoardService
+    SprintTracker tracker,
+    IScopedPermissionAuthorizer? permissions = null) : IAgileBoardService
 {
     /// <summary>The columns of the board, left to right.</summary>
     public static readonly AgileTaskStatus[] ColumnOrder =
@@ -17,6 +20,11 @@ public sealed class AgileBoardService(
     public async Task<Result<BoardDto>> GetBoardAsync(
         Guid projectId, int? sprintNumber, Guid? responsibleUserId, AgileTaskPriority? priority, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<BoardDto>(notAllowed);
+        }
+
         var tasks = (await taskRepository.ListByProjectAsync(projectId, sprintNumber, cancellationToken))
             .Where(t => responsibleUserId is null || t.ResponsibleUserId == responsibleUserId)
             .Where(t => priority is null || t.Priority == priority)
@@ -34,6 +42,11 @@ public sealed class AgileBoardService(
 
     public async Task<Result<BacklogDto>> GetBacklogAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<BacklogDto>(notAllowed);
+        }
+
         var tasks = (await taskRepository.ListByProjectAsync(projectId, null, cancellationToken))
             .Where(t => t.SprintNumber is null && t.Status != AgileTaskStatus.Done)
             .ToList();
@@ -48,6 +61,11 @@ public sealed class AgileBoardService(
         if (task is null)
         {
             return Result.Failure<AgileTaskDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskDto>(notAllowed);
         }
 
         if (!Enum.IsDefined(request.Status))
@@ -133,16 +151,22 @@ public sealed class AgileBoardService(
 public sealed class AgileChecklistService(
     IAgileTaskRepository taskRepository,
     IAgileChecklistRepository repository,
-    IAgileUnitOfWork unitOfWork) : IAgileChecklistService
+    IAgileUnitOfWork unitOfWork,
+    IScopedPermissionAuthorizer? permissions = null) : IAgileChecklistService
 {
     /// <summary>A checklist is a few small steps; a card with hundreds is a task that should be split.</summary>
     public const int MaxItemsPerTask = 100;
 
     public async Task<Result<IReadOnlyList<AgileChecklistItemDto>>> ListAsync(Guid taskId, CancellationToken cancellationToken)
     {
-        if (await taskRepository.GetByIdAsync(taskId, cancellationToken) is null)
+        if (await taskRepository.GetByIdAsync(taskId, cancellationToken) is not { } task)
         {
             return Result.Failure<IReadOnlyList<AgileChecklistItemDto>>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<AgileChecklistItemDto>>(notAllowed);
         }
 
         var items = await repository.ListByTaskAsync(taskId, cancellationToken);
@@ -155,6 +179,11 @@ public sealed class AgileChecklistService(
         if (task is null)
         {
             return Result.Failure<AgileChecklistItemDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileChecklistItemDto>(notAllowed);
         }
 
         if (string.IsNullOrWhiteSpace(request.Text))
@@ -182,6 +211,12 @@ public sealed class AgileChecklistService(
             return Result.Failure<AgileChecklistItemDto>(Error.NotFound("Checklist item not found."));
         }
 
+        if (await taskRepository.GetByIdAsync(taskId, cancellationToken) is { } owner
+            && await permissions.RequireAsync(PermissionScope.Project, owner.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileChecklistItemDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Text))
         {
             return Result.Failure<AgileChecklistItemDto>(Error.Validation("Text is required."));
@@ -198,6 +233,12 @@ public sealed class AgileChecklistService(
         if (item is null || item.TaskId != taskId)
         {
             return Result.Failure(Error.NotFound("Checklist item not found."));
+        }
+
+        if (await taskRepository.GetByIdAsync(taskId, cancellationToken) is { } owner
+            && await permissions.RequireAsync(PermissionScope.Project, owner.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
         }
 
         await repository.RemoveAsync(item, cancellationToken);

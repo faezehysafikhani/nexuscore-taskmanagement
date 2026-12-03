@@ -19,6 +19,9 @@ using Nexus.Integrations.ProjectAccess.Endpoints;
 using Nexus.Integrations.ProjectAccess.Infrastructure;
 using Nexus.Integrations.ProjectAccess.Permissions;
 using Nexus.Integrations.ProjectVisibility.Application;
+using Nexus.ProjectManagement.Agile;
+using Nexus.ProjectManagement.Agile.Endpoints;
+using Nexus.ProjectManagement.Agile.Infrastructure;
 using Nexus.ProjectManagement.Core;
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Domain;
@@ -136,6 +139,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProjectHistoryInfrastructure(configuration);
         builder.Services.AddWaterfallPlanning();
         builder.Services.AddWaterfallPlanningInfrastructure(configuration);
+        builder.Services.AddAgilePlanning();
+        builder.Services.AddAgilePlanningInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -150,6 +155,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<ProgressDbContext>(builder.Services);
         UseInMemory<ProjectHistoryDbContext>(builder.Services, withInterceptors: false);
         UseInMemory<WaterfallDbContext>(builder.Services);
+        UseInMemory<AgileDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -185,6 +191,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapProjectHistoryEndpoints();
         _app.MapTeamEndpoints();
         _app.MapWaterfallEndpoints();
+        _app.MapAgileTaskEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -563,6 +570,10 @@ public static class ProjectScopedModules
         new("Waterfall", "/api/project-management/waterfall",
             [WaterfallActivityPermissions.View, WaterfallActivityPermissions.Create, WaterfallActivityPermissions.Edit, WaterfallActivityPermissions.Delete],
             WaterfallHttpTests.KnownRoutes),
+        new("Agile", "/api/project-management/agile",
+            [Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.View, Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Create,
+             Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Edit, Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Delete],
+            AgileHttpTests.KnownRoutes),
     ];
 
     /// <summary>Every module decided per project, with or without items to create.</summary>

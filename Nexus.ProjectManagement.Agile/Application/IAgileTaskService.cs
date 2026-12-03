@@ -14,6 +14,14 @@ public interface IAgileTaskService
     Task<Result<AgileTaskDto>> CreateAsync(CreateAgileTaskRequest request, CancellationToken cancellationToken);
     Task<Result<AgileTaskDto>> UpdateAsync(Guid id, UpdateAgileTaskRequest request, CancellationToken cancellationToken);
     Task<Result<AgileTaskDto>> ChangeStatusAsync(Guid id, ChangeAgileTaskStatusRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves a task for a status report that was already allowed: made by someone permitted to report it, or verified by its approver.
+    /// Unlike <see cref="ChangeStatusAsync"/> it does not ask for the per-project edit permission again, because neither of them need
+    /// hold it (the approver is not necessarily in the project at all).
+    /// </summary>
+    Task<Result<AgileTaskDto>> ApplyVerifiedStatusAsync(Guid id, ChangeAgileTaskStatusRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     /// <summary>Sets or (with null) clears the story-point estimate - the one way to un-estimate a task.</summary>
     Task<Result<AgileTaskDto>> SetStoryPointsAsync(Guid id, SetStoryPointsRequest request, CancellationToken cancellationToken);
 

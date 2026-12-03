@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Nexus.Integrations.ProjectAccess.Permissions;
 using Nexus.ProjectManagement.Core.Permissions;
 using Nexus.ProjectManagement.Waterfall.Permissions;
 
@@ -33,10 +32,8 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
     ];
 
     /// <summary>What a test acts on: the project and one of each item, put there by an administrator.</summary>
-    private sealed record Ids(Guid Tenant, Guid Project, Guid ActivityA, Guid ActivityB, Guid Dependency, Guid Baseline, Guid Snapshot, Guid Submission);
+    public sealed record Ids(Guid Tenant, Guid Project, Guid ActivityA, Guid ActivityB, Guid Dependency, Guid Baseline, Guid Snapshot, Guid Submission);
 
-    /// <param name="ListsAcrossProjects">A list across projects: refused projects are left out (an empty list), not refused outright.</param>
-    private sealed record Route(string Permission, HttpMethod Method, Func<Ids, string> Path, Func<Ids, object?> Body, bool ListsAcrossProjects = false);
 
     private static readonly DateOnly Start = new(2026, 10, 1);
 
@@ -53,7 +50,7 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
     }
 
     /// <summary>Every route with the permission it needs; the reads first, the deletions last (they remove what the others use).</summary>
-    private static readonly Route[] Routes =
+    private static readonly ProjectRoute<Ids>[] Routes =
     [
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/activities?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/activities/{i.ActivityA}", _ => null),
@@ -104,15 +101,6 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         new(WaterfallPermissions.Delete, HttpMethod.Delete, i => $"{Base}/activities/{i.ActivityA}", _ => null),
     ];
 
-    /// <param name="wrapper">The property the created item sits in, for a route that answers with more than the item.</param>
-    private async Task<Guid> CreatedAsync(PmCaller by, string path, object body, string? wrapper = null)
-    {
-        var response = await host.SendAsync(by, HttpMethod.Post, path, body);
-        Assert.True(response.IsSuccessStatusCode, $"seeding {path}: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
-        var json = await host.JsonAsync(response);
-        return (wrapper is null ? json : json.GetProperty(wrapper)).GetProperty("id").GetGuid();
-    }
-
     /// <summary>A project (with the scene's roles) and one of each Waterfall item in it, made by an administrator of the organization.</summary>
     private async Task<(Ids Ids, ProjectRolesScene Scene)> SeedAsync(Guid? tenant = null)
     {
@@ -121,42 +109,18 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         var admin = await host.UserAsync(tenantId, ProjectPermissions.ManageAll);
         var draft = new Ids(tenantId, scene.ProjectId, default, default, default, default, default, default);
 
-        var a = await CreatedAsync(admin, $"{Base}/activities", Activity(draft, "Design"));
-        var b = await CreatedAsync(admin, $"{Base}/activities", Activity(draft, "Build"));
-        var dependency = await CreatedAsync(admin, $"{Base}/dependencies",
+        var a = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/activities", Activity(draft, "Design"));
+        var b = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/activities", Activity(draft, "Build"));
+        var dependency = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/dependencies",
             new { tenantId, projectId = scene.ProjectId, predecessorActivityId = a, successorActivityId = b });
-        var baseline = await CreatedAsync(admin, $"{Base}/baselines", new { tenantId, projectId = scene.ProjectId, name = "Agreed" }, wrapper: "baseline");
-        var snapshot = await CreatedAsync(admin, $"{Base}/progress-snapshots", new { tenantId, projectId = scene.ProjectId, note = "start" });
-        var submission = await CreatedAsync(admin, $"{Base}/progress-submissions", new { tenantId, projectId = scene.ProjectId, activityId = a, progress = 10 });
+        var baseline = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/baselines", new { tenantId, projectId = scene.ProjectId, name = "Agreed" }, wrapper: "baseline");
+        var snapshot = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/progress-snapshots", new { tenantId, projectId = scene.ProjectId, note = "start" });
+        var submission = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/progress-submissions", new { tenantId, projectId = scene.ProjectId, activityId = a, progress = 10 });
         return (new Ids(tenantId, scene.ProjectId, a, b, dependency, baseline, snapshot, submission), scene);
     }
 
-    /// <summary>Runs every route as <paramref name="caller"/>; <paramref name="allowed"/> says which permissions the caller holds in the project.</summary>
-    private async Task AssertRoutesAsync(PmCaller caller, Ids ids, Func<Route, bool> allowed, string who)
-    {
-        foreach (var route in Routes)
-        {
-            var response = await host.SendAsync(caller, route.Method, route.Path(ids), route.Body(ids));
-            var label = $"{who}: {route.Method} {route.Path(ids)} -> {response.StatusCode}";
-
-            if (allowed(route))
-            {
-                Assert.True(response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized), label);
-                if (route.ListsAcrossProjects)
-                {
-                    Assert.True((await host.JsonAsync(response)).GetArrayLength() > 0, label + " (empty)");
-                }
-            }
-            else if (route.ListsAcrossProjects)
-            {
-                Assert.True(response.StatusCode == HttpStatusCode.OK && (await host.JsonAsync(response)).GetArrayLength() == 0, label + " (not left out)");
-            }
-            else
-            {
-                Assert.True(response.StatusCode == HttpStatusCode.Forbidden, label);
-            }
-        }
-    }
+    private Task AssertRoutesAsync(PmCaller caller, Ids ids, Func<ProjectRoute<Ids>, bool> allowed, string who) =>
+        ProjectRouteTable.AssertAsync(host, caller, ids, Routes, allowed, who);
 
     [Fact]
     public void TheTableCoversEveryRouteAndEveryPerProjectPermission()
@@ -212,9 +176,7 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
             // A template is the organization's: a fresh organization whose member role holds only this permission.
             var tenant = await host.NewTenantAsync();
             var (ids, scene) = await SeedAsync(tenant);
-            var templates = await host.UserAsync(tenant, ProjectAccessPermissions.ManageTemplates);
-            var saved = await host.SendAsync(templates, HttpMethod.Put, "/api/project-management/access/templates/Member", new { permissionNames = new[] { held } });
-            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            await ProjectRouteTable.MemberHoldsOnlyAsync(host, tenant, held);
 
             await AssertRoutesAsync(scene.Member, ids, route => route.Permission == held, $"member holding only {held}");
         }

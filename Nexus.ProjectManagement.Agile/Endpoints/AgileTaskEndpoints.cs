@@ -5,6 +5,8 @@ using Nexus.ProjectManagement.Agile.Application;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using Nexus.ProjectManagement.Agile.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
+using NexusCore.Application.Identity.Permissions;
 
 namespace Nexus.ProjectManagement.Agile.Endpoints;
 
@@ -46,8 +48,16 @@ public static class AgileTaskEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(AgilePermissions.Submit);
 
-        group.MapPost("/generate", async (Guid projectId, string projectGoal, [FromServices] IAgileTaskGenerator? generator, CancellationToken cancellationToken) =>
+        group.MapPost("/generate", async (
+                Guid projectId, string projectGoal, [FromServices] IAgileTaskGenerator? generator, [FromServices] IScopedPermissionAuthorizer? permissions,
+                CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own, so the per-project permission is asked here.
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, AgilePermissions.Create, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (generator is null)
                 {
                     return Results.Problem("AI agile task generation is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);

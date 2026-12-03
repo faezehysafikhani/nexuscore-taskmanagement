@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Agile.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
 using Nexus.ProjectManagement.Agile.Domain;
 using NexusCore.Application.Approvals;
@@ -14,13 +16,15 @@ public sealed class AgileTaskStatusSubmissionService(
     IAgileTaskRepository taskRepository,
     IAgileTaskService taskService,
     IAgileUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IAgileTaskStatusSubmissionService
+    IApprovalRequester approvalRequester,
+    IScopedPermissionAuthorizer? permissions = null) : IAgileTaskStatusSubmissionService
 {
     public const string SubjectType = "AgileTaskStatus";
 
     public async Task<Result<IReadOnlyList<AgileTaskStatusSubmissionDto>>> ListForProjectsAsync(ListAgileForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose tasks the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), AgilePermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<AgileTaskStatusSubmissionDto>>([]);
@@ -32,6 +36,13 @@ public sealed class AgileTaskStatusSubmissionService(
 
     public async Task<Result<IReadOnlyList<AgileTaskStatusSubmissionDto>>> ListByTaskAsync(Guid taskId, CancellationToken cancellationToken)
     {
+        // An unknown task has no reports; for a known one, the person must be allowed to see the project's tasks.
+        if (await taskRepository.GetByIdAsync(taskId, cancellationToken) is { } task
+            && await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<AgileTaskStatusSubmissionDto>>(notAllowed);
+        }
+
         var items = await repository.ListByTaskAsync(taskId, cancellationToken);
         return Result.Success<IReadOnlyList<AgileTaskStatusSubmissionDto>>(items.Select(ToDto).ToList());
     }
@@ -47,6 +58,11 @@ public sealed class AgileTaskStatusSubmissionService(
         if (task is null || task.ProjectId != request.ProjectId)
         {
             return Result.Failure<AgileTaskStatusSubmissionDto>(Error.NotFound("Agile task not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.SubmitStatus, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<AgileTaskStatusSubmissionDto>(notAllowed);
         }
 
         if (task.Status == request.Status)
@@ -75,7 +91,8 @@ public sealed class AgileTaskStatusSubmissionService(
 
         submission.Approve();
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        var moved = await taskService.ChangeStatusAsync(task.Id, new ChangeAgileTaskStatusRequest(request.Status), cancellationToken);
+        // The report was allowed above (AgileStatus.Submit); the person need not also hold the permission to edit tasks.
+        var moved = await taskService.ApplyVerifiedStatusAsync(task.Id, new ChangeAgileTaskStatusRequest(request.Status), cancellationToken);
         return moved.IsFailure ? Result.Failure<AgileTaskStatusSubmissionDto>(moved.Error) : Result.Success(ToDto(submission));
     }
 
