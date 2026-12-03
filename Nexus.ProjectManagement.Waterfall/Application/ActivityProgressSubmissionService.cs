@@ -1,3 +1,6 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
+using NexusCore.SharedKernel.Interfaces;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Domain;
 using NexusCore.Application.Approvals;
@@ -23,17 +26,27 @@ public sealed class ActivityProgressSubmissionService(
     IActivityRepository activityRepository,
     IWaterfallUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    IProgressRejectionPolicy? progressRejectionPolicy = null) : IActivityProgressSubmissionService
+    IProgressRejectionPolicy? progressRejectionPolicy = null,
+    IScopedPermissionAuthorizer? permissions = null,
+    ICurrentUserContext? currentUser = null) : IActivityProgressSubmissionService
 {
     public const string SubjectType = "ActivityProgress";
 
-    public async Task<Result<IReadOnlyList<ActivityProgressSubmissionDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken) =>
-        await ListForProjectsAsync(new ListProgressSubmissionsForProjectsRequest([projectId]), cancellationToken);
+    public async Task<Result<IReadOnlyList<ActivityProgressSubmissionDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
+    {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ActivityProgressSubmissionDto>>(notAllowed);
+        }
+
+        return await ListForProjectsAsync(new ListProgressSubmissionsForProjectsRequest([projectId]), cancellationToken);
+    }
 
     public async Task<Result<IReadOnlyList<ActivityProgressSubmissionDto>>> ListForProjectsAsync(
         ListProgressSubmissionsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose progress reports the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), WaterfallPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<ActivityProgressSubmissionDto>>([]);
@@ -45,6 +58,13 @@ public sealed class ActivityProgressSubmissionService(
 
     public async Task<Result<IReadOnlyList<ActivityProgressSubmissionDto>>> ListByActivityAsync(Guid activityId, CancellationToken cancellationToken)
     {
+        // An unknown activity has no reports; for a known one, the person must be allowed to see the project's activities.
+        if (await activityRepository.GetByIdAsync(activityId, cancellationToken) is { } activity
+            && await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ActivityProgressSubmissionDto>>(notAllowed);
+        }
+
         var items = await repository.ListByActivityAsync(activityId, cancellationToken);
         return Result.Success<IReadOnlyList<ActivityProgressSubmissionDto>>(items.Select(ToDto).ToList());
     }
@@ -60,6 +80,11 @@ public sealed class ActivityProgressSubmissionService(
         if (activity is null || activity.ProjectId != request.ProjectId)
         {
             return Result.Failure<ActivityProgressSubmissionDto>(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.SubmitProgress, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityProgressSubmissionDto>(notAllowed);
         }
 
         var all = await activityRepository.ListByProjectAsync(request.ProjectId, cancellationToken);
@@ -106,6 +131,14 @@ public sealed class ActivityProgressSubmissionService(
         if (submission is null)
         {
             return Result.Failure<ActivityProgressSubmissionDto>(Error.NotFound("Progress report not found."));
+        }
+
+        // Set by whoever decides the report: an approver the organization trusts with confirming progress, or someone who may edit the
+        // project's activities (its manager, when the manager is the approver). The approver need not have a role in the project.
+        if (currentUser?.HasPermission(WaterfallPermissions.ConfirmProgress) != true
+            && await permissions.RequireAsync(PermissionScope.Project, submission.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityProgressSubmissionDto>(notAllowed);
         }
 
         if (submission.ApprovalStatus != ApprovalStatus.PendingApproval)

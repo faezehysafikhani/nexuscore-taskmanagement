@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Domain;
 using NexusCore.SharedKernel.Results;
@@ -7,7 +9,8 @@ namespace Nexus.ProjectManagement.Waterfall.Application;
 public sealed class WaterfallSettingsService(
     IWaterfallSettingsRepository repository,
     IWaterfallUnitOfWork unitOfWork,
-    WaterfallOptions? options = null) : IWaterfallSettingsService
+    WaterfallOptions? options = null,
+    IScopedPermissionAuthorizer? permissions = null) : IWaterfallSettingsService
 {
     public const int DefaultTimeFactor = 34;
     public const int DefaultCostFactor = 33;
@@ -15,6 +18,11 @@ public sealed class WaterfallSettingsService(
 
     public async Task<Result<WaterfallSettingsDto>> GetAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<WaterfallSettingsDto>(notAllowed);
+        }
+
         var all = await GetForProjectsAsync(new WaterfallSettingsForProjectsRequest([projectId]), cancellationToken);
         return all.IsFailure ? Result.Failure<WaterfallSettingsDto>(all.Error) : Result.Success(all.Value!.Single());
     }
@@ -22,7 +30,8 @@ public sealed class WaterfallSettingsService(
     public async Task<Result<IReadOnlyList<WaterfallSettingsDto>>> GetForProjectsAsync(
         WaterfallSettingsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose settings the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), WaterfallPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<WaterfallSettingsDto>>([]);
@@ -34,6 +43,11 @@ public sealed class WaterfallSettingsService(
 
     public async Task<Result<WaterfallSettingsDto>> SaveAsync(SaveWaterfallSettingsRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<WaterfallSettingsDto>(notAllowed);
+        }
+
         if (!Enum.IsDefined(request.Weighting) || !Enum.IsDefined(request.PlannedProgress))
         {
             return Result.Failure<WaterfallSettingsDto>(Error.Validation("Unknown weighting or planned progress mode."));

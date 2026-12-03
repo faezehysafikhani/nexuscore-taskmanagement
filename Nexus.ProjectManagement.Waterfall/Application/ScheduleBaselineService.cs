@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Domain;
 using NexusCore.SharedKernel.Results;
@@ -9,13 +11,19 @@ public sealed class ScheduleBaselineService(
     IScheduleService scheduleService,
     IWaterfallUnitOfWork unitOfWork,
     IProgressSnapshotRepository? progressSnapshots = null,
-    TimeProvider? timeProvider = null) : IScheduleBaselineService
+    TimeProvider? timeProvider = null,
+    IScopedPermissionAuthorizer? permissions = null) : IScheduleBaselineService
 {
     /// <summary>A project's baselines are for a handful of agreed plans, not a change log.</summary>
     public const int MaxBaselinesPerProject = 50;
 
     public async Task<Result<IReadOnlyList<ScheduleBaselineDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ScheduleBaselineDto>>(notAllowed);
+        }
+
         var baselines = await repository.ListByProjectAsync(projectId, cancellationToken);
         var activities = await repository.ListActivitiesAsync(baselines.Select(b => b.Id).ToList(), cancellationToken);
         var counts = activities.GroupBy(a => a.BaselineId).ToDictionary(g => g.Key, g => g.Count());
@@ -32,12 +40,22 @@ public sealed class ScheduleBaselineService(
             return Result.Failure<ScheduleBaselineDetailDto>(Error.NotFound("Baseline not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, baseline.ProjectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ScheduleBaselineDetailDto>(notAllowed);
+        }
+
         var activities = await repository.ListActivitiesAsync([id], cancellationToken);
         return Result.Success(ToDetail(baseline, activities));
     }
 
     public async Task<Result<ScheduleBaselineDetailDto>> CreateAsync(CreateScheduleBaselineRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ScheduleBaselineDetailDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result.Failure<ScheduleBaselineDetailDto>(Error.Validation("Name is required."));
@@ -111,6 +129,11 @@ public sealed class ScheduleBaselineService(
             return Result.Failure(Error.NotFound("Baseline not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, baseline.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         var activities = await repository.ListActivitiesAsync([id], cancellationToken);
         await repository.RemoveAsync(baseline, activities.ToList(), cancellationToken);
 
@@ -134,6 +157,11 @@ public sealed class ScheduleBaselineService(
         if (baseline is null)
         {
             return Result.Failure<BaselineVarianceDto>(Error.NotFound("Baseline not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, baseline.ProjectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<BaselineVarianceDto>(notAllowed);
         }
 
         var current = await scheduleService.GetScheduleAsync(baseline.ProjectId, cancellationToken);

@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Application.Scheduling;
 using Nexus.ProjectManagement.Waterfall.Domain;
@@ -8,16 +10,27 @@ namespace Nexus.ProjectManagement.Waterfall.Application;
 public sealed class ActivityDependencyService(
     IActivityDependencyRepository repository,
     IActivityRepository activityRepository,
-    IWaterfallUnitOfWork unitOfWork) : IActivityDependencyService
+    IWaterfallUnitOfWork unitOfWork,
+    IScopedPermissionAuthorizer? permissions = null) : IActivityDependencyService
 {
     public async Task<Result<IReadOnlyList<ActivityDependencyDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ActivityDependencyDto>>(notAllowed);
+        }
+
         var dependencies = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<ActivityDependencyDto>>(dependencies.Select(ToDto).ToList());
     }
 
     public async Task<Result<ActivityDependencyDto>> CreateAsync(CreateActivityDependencyRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDependencyDto>(notAllowed);
+        }
+
         if (request.PredecessorActivityId == request.SuccessorActivityId)
         {
             return Result.Failure<ActivityDependencyDto>(Error.Validation("An activity cannot depend on itself."));
@@ -65,6 +78,11 @@ public sealed class ActivityDependencyService(
             return Result.Failure<ActivityDependencyDto>(Error.NotFound("Dependency not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, dependency.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDependencyDto>(notAllowed);
+        }
+
         dependency.Update(request.Type, request.LagDays);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(dependency));
@@ -78,6 +96,11 @@ public sealed class ActivityDependencyService(
             return Result.Failure(Error.NotFound("Dependency not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, dependency.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         await repository.RemoveAsync(dependency, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success();
@@ -85,6 +108,11 @@ public sealed class ActivityDependencyService(
 
     public async Task<Result<IReadOnlyList<ActivityDependencyDto>>> SetPredecessorAsync(SetActivityPredecessorRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ActivityDependencyDto>>(notAllowed);
+        }
+
         var activities = await activityRepository.ListByProjectAsync(request.ProjectId, cancellationToken);
         var successor = activities.SingleOrDefault(a => a.Id == request.SuccessorActivityId);
         if (successor is null)

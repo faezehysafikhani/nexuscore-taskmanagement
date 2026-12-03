@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Domain;
 using NexusCore.Application.Approvals;
@@ -12,10 +14,16 @@ public sealed class ActivityService(
     IWaterfallUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
     IPlatformService platformService,
-    WaterfallOptions? options = null) : IActivityService
+    WaterfallOptions? options = null,
+    IScopedPermissionAuthorizer? permissions = null) : IActivityService
 {
     public async Task<Result<IReadOnlyList<ActivityDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ActivityDto>>(notAllowed);
+        }
+
         var activities = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<ActivityDto>>(activities.Select(ToDto).ToList());
     }
@@ -23,13 +31,26 @@ public sealed class ActivityService(
     public async Task<Result<ActivityDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var activity = await repository.GetByIdAsync(id, cancellationToken);
-        return activity is null
-            ? Result.Failure<ActivityDto>(Error.NotFound("Activity not found."))
-            : Result.Success(ToDto(activity));
+        if (activity is null)
+        {
+            return Result.Failure<ActivityDto>(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(activity));
     }
 
     public async Task<Result<ActivityDto>> CreateAsync(CreateActivityRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result.Failure<ActivityDto>(Error.Validation("Name is required."));
@@ -70,6 +91,11 @@ public sealed class ActivityService(
         if (activity is null)
         {
             return Result.Failure<ActivityDto>(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
         }
 
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -130,6 +156,11 @@ public sealed class ActivityService(
             return Result.Failure<ActivityDto>(Error.NotFound("Activity not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
+        }
+
         activity.UpdateProgress(request.PlannedProgress, request.ActualProgress);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(activity));
@@ -148,6 +179,11 @@ public sealed class ActivityService(
             return Result.Failure<ActivityDto>(Error.NotFound("Activity not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
+        }
+
         activity.UpdateProgress(activity.PlannedProgress, request.ActualProgress);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(activity));
@@ -159,6 +195,11 @@ public sealed class ActivityService(
         if (activity is null)
         {
             return Result.Failure(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
         }
 
         var siblings = await repository.ListByProjectAsync(activity.ProjectId, cancellationToken);
@@ -182,6 +223,11 @@ public sealed class ActivityService(
         if (activity is null)
         {
             return Result.Failure(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
         }
 
         var all = await repository.ListByProjectAsync(activity.ProjectId, cancellationToken);
@@ -249,6 +295,11 @@ public sealed class ActivityService(
         if (activity is null)
         {
             return Result.Failure<ActivityDto>(Error.NotFound("Activity not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ActivityDto>(notAllowed);
         }
 
         var subject = new ApprovalSubject("WaterfallActivity", activity.Id, activity.TenantId, ScopeType: "Project", ScopeId: activity.ProjectId);

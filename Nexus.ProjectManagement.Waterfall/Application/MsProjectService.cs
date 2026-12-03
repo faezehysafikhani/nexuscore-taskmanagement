@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using System.Text;
 using System.Text.RegularExpressions;
 using Nexus.ProjectManagement.Core.Application;
@@ -14,7 +16,8 @@ public sealed class MsProjectService(
     IActivityDependencyRepository dependencyRepository,
     IProjectRepository projectRepository,
     IScheduleService scheduleService,
-    IWaterfallUnitOfWork unitOfWork) : IMsProjectService
+    IWaterfallUnitOfWork unitOfWork,
+    IScopedPermissionAuthorizer? permissions = null) : IMsProjectService
 {
     private const int MaxNameLength = 200;
     private const int MaxLagDays = 365;
@@ -22,6 +25,11 @@ public sealed class MsProjectService(
     public async Task<Result<MsProjectImportResultDto>> ImportAsync(
         Guid tenantId, Guid projectId, Stream xml, bool replaceExisting, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<MsProjectImportResultDto>(notAllowed);
+        }
+
         if (await projectRepository.GetByIdAsync(projectId, cancellationToken) is null)
         {
             return Result.Failure<MsProjectImportResultDto>(Error.NotFound("Project not found."));
@@ -74,6 +82,11 @@ public sealed class MsProjectService(
 
     public async Task<Result<MsProjectExportDto>> ExportAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<MsProjectExportDto>(notAllowed);
+        }
+
         var project = await projectRepository.GetByIdAsync(projectId, cancellationToken);
         if (project is null)
         {

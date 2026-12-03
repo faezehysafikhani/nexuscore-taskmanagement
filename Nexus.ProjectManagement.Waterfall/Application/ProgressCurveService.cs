@@ -1,3 +1,5 @@
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Application.Scheduling;
 using Nexus.ProjectManagement.Waterfall.Domain;
@@ -9,7 +11,8 @@ public sealed class ProgressCurveService(
     IProgressSnapshotRepository repository,
     IScheduleService scheduleService,
     IWaterfallUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : IProgressCurveService
+    TimeProvider timeProvider,
+    IScopedPermissionAuthorizer? permissions = null) : IProgressCurveService
 {
     public const int DefaultStepDays = 7;
     public const int MaxStepDays = 90;
@@ -19,12 +22,22 @@ public sealed class ProgressCurveService(
 
     public async Task<Result<IReadOnlyList<ProgressSnapshotDto>>> ListSnapshotsAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ProgressSnapshotDto>>(notAllowed);
+        }
+
         var snapshots = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<ProgressSnapshotDto>>(snapshots.OrderBy(s => s.SnapshotDate).Select(ToDto).ToList());
     }
 
     public async Task<Result<ProgressSnapshotDto>> CreateSnapshotAsync(CreateProgressSnapshotRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProgressSnapshotDto>(notAllowed);
+        }
+
         var calculation = await scheduleService.CalculateAsync(request.ProjectId, cancellationToken);
         if (calculation.IsFailure)
         {
@@ -57,6 +70,11 @@ public sealed class ProgressCurveService(
             return Result.Failure(Error.NotFound("Progress snapshot not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, snapshot.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         await repository.RemoveAsync(snapshot, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success();
@@ -64,6 +82,11 @@ public sealed class ProgressCurveService(
 
     public async Task<Result<SCurveDto>> GetSCurveAsync(Guid projectId, int stepDays, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<SCurveDto>(notAllowed);
+        }
+
         if (stepDays < 1 || stepDays > MaxStepDays)
         {
             return Result.Failure<SCurveDto>(Error.Validation($"stepDays must be between 1 and {MaxStepDays}."));

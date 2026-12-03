@@ -55,6 +55,10 @@ using Nexus.ProjectManagement.StakeholderManagement.Endpoints;
 using Nexus.ProjectManagement.StakeholderManagement.Infrastructure;
 using Nexus.ProjectManagement.StakeholderManagement.Permissions;
 using Nexus.ProjectManagement.Team;
+using Nexus.ProjectManagement.Waterfall;
+using Nexus.ProjectManagement.Waterfall.Endpoints;
+using Nexus.ProjectManagement.Waterfall.Infrastructure;
+using WaterfallActivityPermissions = Nexus.ProjectManagement.Waterfall.Permissions.WaterfallPermissions;
 using Nexus.ProjectManagement.Team.Application;
 using Nexus.ProjectManagement.Team.Domain;
 using Nexus.ProjectManagement.Team.Endpoints;
@@ -130,6 +134,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProgressManagementInfrastructure(configuration);
         builder.Services.AddProjectHistory();
         builder.Services.AddProjectHistoryInfrastructure(configuration);
+        builder.Services.AddWaterfallPlanning();
+        builder.Services.AddWaterfallPlanningInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -143,6 +149,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<ProjectDocumentsDbContext>(builder.Services);
         UseInMemory<ProgressDbContext>(builder.Services);
         UseInMemory<ProjectHistoryDbContext>(builder.Services, withInterceptors: false);
+        UseInMemory<WaterfallDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -177,6 +184,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapProgressEndpoints();
         _app.MapProjectHistoryEndpoints();
         _app.MapTeamEndpoints();
+        _app.MapWaterfallEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -353,6 +361,16 @@ public interface IProjectScopedRoutes
 
 /// <summary>A read-only module decided per project: its one list route on a project (<paramref name="ListPath"/>: project -> path).</summary>
 public sealed record ProjectScopedReadOnlyModule(string Name, string BasePath, string View, Func<Guid, string> ListPath, IReadOnlyList<string> KnownRoutes)
+    : IProjectScopedRoutes
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// A module too varied for the shared shape, tested route by route by its own class (see <c>WaterfallHttpTests</c>). Listed here so the
+/// safety net knows its routes and the permissions it declares.
+/// </summary>
+public sealed record ProjectScopedRouteSet(string Name, string BasePath, IReadOnlyList<string> Permissions, IReadOnlyList<string> KnownRoutes)
     : IProjectScopedRoutes
 {
     public override string ToString() => Name;
@@ -540,8 +558,15 @@ public static class ProjectScopedModules
         new("History", "/api/project-management/history", ProjectHistoryPermissions.View, project => $"?projectId={project}", ["GET /"]),
     ];
 
+    public static IReadOnlyList<ProjectScopedRouteSet> RouteSets { get; } =
+    [
+        new("Waterfall", "/api/project-management/waterfall",
+            [WaterfallActivityPermissions.View, WaterfallActivityPermissions.Create, WaterfallActivityPermissions.Edit, WaterfallActivityPermissions.Delete],
+            WaterfallHttpTests.KnownRoutes),
+    ];
+
     /// <summary>Every module decided per project, with or without items to create.</summary>
-    public static IEnumerable<IProjectScopedRoutes> AllRoutes => All.Cast<IProjectScopedRoutes>().Concat(ReadOnly);
+    public static IEnumerable<IProjectScopedRoutes> AllRoutes => All.Cast<IProjectScopedRoutes>().Concat(ReadOnly).Concat(RouteSets);
 
     public static TheoryData<string> ReadOnlyNames
     {
@@ -675,6 +700,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
             .ToList();
         var tested = ProjectScopedModules.All.SelectMany(module => new[] { module.View, module.Create, module.Edit, module.Delete })
             .Concat(ProjectScopedModules.ReadOnly.Select(module => module.View))
+            .Concat(ProjectScopedModules.RouteSets.SelectMany(set => set.Permissions))
             .ToHashSet();
 
         Assert.NotEmpty(declared);

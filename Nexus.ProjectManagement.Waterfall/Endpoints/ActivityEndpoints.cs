@@ -5,6 +5,8 @@ using Nexus.ProjectManagement.Waterfall.Application;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
 using Nexus.ProjectManagement.Waterfall.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
+using NexusCore.Application.Identity.Permissions;
 
 namespace Nexus.ProjectManagement.Waterfall.Endpoints;
 
@@ -48,8 +50,16 @@ public static class ActivityEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(WaterfallPermissions.Submit);
 
-        group.MapPost("/generate-wbs", async (Guid projectId, string projectGoal, [FromServices] IWbsGenerator? generator, CancellationToken cancellationToken) =>
+        group.MapPost("/generate-wbs", async (
+                Guid projectId, string projectGoal, [FromServices] IWbsGenerator? generator, [FromServices] IScopedPermissionAuthorizer? permissions,
+                CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own, so the per-project permission is asked here.
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.Create, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (generator is null)
                 {
                     return Results.Problem(
