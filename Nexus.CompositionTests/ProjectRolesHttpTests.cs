@@ -75,6 +75,13 @@ public abstract class ProjectRolesHost : IAsyncLifetime
 
     public IServiceProvider ServicesForTests => _app.Services;
 
+    /// <summary>Every route the host maps.</summary>
+    public IReadOnlyList<Microsoft.AspNetCore.Routing.RouteEndpoint> Endpoints() =>
+        ((Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)_app).DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .ToList();
+
     public async Task InitializeAsync()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
@@ -309,6 +316,13 @@ public sealed record ProjectScopedModule(
     /// <summary>The body of <c>PUT {base}/{id}/status</c>, guarded by <see cref="Edit"/>, for a module that has it.</summary>
     public object? StatusChange { get; init; }
 
+    /// <summary>
+    /// Every route the module maps, as "METHOD /path" relative to <see cref="BasePath"/> ("/" for the base itself). Each one was checked to
+    /// ask the project's roles (in the module's service tests); <see cref="ProjectScopedSafetyNetTests"/> fails when the module maps a route
+    /// that is not listed here, so a new route cannot be added without its check.
+    /// </summary>
+    public required IReadOnlyList<string> KnownRoutes { get; init; }
+
     public bool Has(ProjectModuleRoutes route) => (Routes & route) == route;
 
     public override string ToString() => Name;
@@ -325,6 +339,12 @@ public static class ProjectScopedModules
             ProjectModuleRoutes.All)
         {
             Settings = (tenant, project) => new { tenantId = tenant, projectId = project },
+            KnownRoutes =
+            [
+                "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval",
+                "GET /matrix", "POST /for-projects", "GET /settings", "PUT /settings", "POST /settings/for-projects", "POST /analyze",
+                "PUT /{id:guid}/response-status", "GET /response-submissions", "POST /response-submissions", "POST /response-submissions/for-projects",
+            ],
         },
         new("Stakeholder", "/api/project-management/stakeholders",
             StakeholderPermissions.View, StakeholderPermissions.Create, StakeholderPermissions.Edit, StakeholderPermissions.Delete,
@@ -333,6 +353,11 @@ public static class ProjectScopedModules
             ProjectModuleRoutes.All)
         {
             Settings = (tenant, project) => new { tenantId = tenant, projectId = project, manageClosely = "Meet weekly" },
+            KnownRoutes =
+            [
+                "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval",
+                "GET /matrix", "POST /for-projects", "GET /settings", "PUT /settings", "POST /settings/for-projects", "POST /analyze",
+            ],
         },
         new("Deliverables", "/api/project-management/deliverables",
             DeliverablePermissions.View, DeliverablePermissions.Create, DeliverablePermissions.Edit, DeliverablePermissions.Delete,
@@ -341,6 +366,7 @@ public static class ProjectScopedModules
             ProjectModuleRoutes.None)
         {
             StatusChange = new { status = "InProgress" },
+            KnownRoutes = ["GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "PUT /{id:guid}/status"],
         },
         new("Kpi", "/api/project-management/kpis",
             KpiPermissions.View, KpiPermissions.Create, KpiPermissions.Edit, KpiPermissions.Delete,
@@ -350,7 +376,10 @@ public static class ProjectScopedModules
                 type = "Lag", description = "On time", targetValue = 95,
             },
             new { description = "Changed", targetValue = 90 },
-            ProjectModuleRoutes.Delete),
+            ProjectModuleRoutes.Delete)
+        {
+            KnownRoutes = ["GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}"],
+        },
     ];
 
     public static TheoryData<string> Names => NamesWith(ProjectModuleRoutes.None);
@@ -799,5 +828,91 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
         Assert.DoesNotContain(ProjectAccessPermissions.ManageProject, names);
         Assert.Empty(scope.ServiceProvider.GetServices<IScopedPermissionDecider>());
         Assert.All(ProjectScopedModules.All, module => Assert.Equal(PermissionScope.Global, scopes.Of(module.View)));
+    }
+}
+
+/// <summary>
+/// The safety net for modules decided per project. Their endpoint policies no longer look at the user's own grants (the service decides,
+/// in the project), so a route whose service forgets to ask would be open to anyone signed in. These tests fail the build when a migrated
+/// module maps a route nobody has listed, or when a module declares per-project permissions but is not exercised by these HTTP tests.
+/// </summary>
+public sealed class ProjectScopedSafetyNetTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+{
+    private static string Key(string method, string pattern) => $"{method} {pattern}";
+
+    private static IEnumerable<(string Method, string Path, IReadOnlyList<string> Policies)> Describe(Microsoft.AspNetCore.Routing.RouteEndpoint endpoint)
+    {
+        var path = "/" + (endpoint.RoutePattern.RawText ?? string.Empty).Trim('/');
+        var policies = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(data => data.Policy).OfType<string>().ToList();
+        var methods = endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.HttpMethodMetadata>()?.HttpMethods ?? ["*"];
+        return methods.Select(method => (method, path, (IReadOnlyList<string>)policies));
+    }
+
+    [Fact]
+    public void EveryRouteOfAMigratedModule_OrGuardedByAPerProjectPermission_IsKnown()
+    {
+        using var scope = host.ServicesForTests.CreateScope();
+        var scopes = scope.ServiceProvider.GetRequiredService<PermissionScopeMap>();
+        var unknown = new List<string>();
+
+        foreach (var (method, path, policies) in host.Endpoints().SelectMany(Describe))
+        {
+            var module = ProjectScopedModules.All.FirstOrDefault(m => path == m.BasePath || path.StartsWith(m.BasePath + "/", StringComparison.Ordinal));
+            var perProject = policies.Any(policy => scopes.Of(policy) == PermissionScope.Project);
+            if (module is null && !perProject)
+            {
+                continue;
+            }
+
+            var relative = module is null ? path : "/" + path[module.BasePath.Length..].Trim('/');
+            if (module is null || !module.KnownRoutes.Contains(Key(method, relative)))
+            {
+                unknown.Add(Key(method, path));
+            }
+        }
+
+        // A route here was added to a module decided per project without being listed (and checked): add its service check, a row in the
+        // module's service tests, and the route to the module's KnownRoutes.
+        Assert.Empty(unknown);
+    }
+
+    [Fact]
+    public void EveryKnownRoute_IsStillMapped()
+    {
+        var mapped = host.Endpoints().SelectMany(Describe).Select(route => Key(route.Method, route.Path)).ToHashSet();
+
+        var stale = ProjectScopedModules.All
+            .SelectMany(module => module.KnownRoutes.Select(route =>
+            {
+                var parts = route.Split(' ', 2);
+                return Key(parts[0], parts[1] == "/" ? module.BasePath : module.BasePath + parts[1]);
+            }))
+            .Where(route => !mapped.Contains(route))
+            .ToList();
+
+        Assert.Empty(stale);
+    }
+
+    [Fact]
+    public void EveryModuleDeclaringPerProjectPermissions_IsComposedInTheTestHost()
+    {
+        // Every permission catalogue in the solution, whether or not this host installs its module.
+        var catalogues = Directory.GetFiles(AppContext.BaseDirectory, "Nexus.*.dll")
+            .Select(file => System.Reflection.Assembly.Load(System.Reflection.AssemblyName.GetAssemblyName(file)))
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => typeof(IPermissionCatalog).IsAssignableFrom(type) && type is { IsAbstract: false, IsInterface: false } && type.GetConstructor(Type.EmptyTypes) is not null)
+            .Select(type => (IPermissionCatalog)Activator.CreateInstance(type)!)
+            .ToList();
+        var declaringModules = catalogues
+            .SelectMany(catalog => catalog.GetPermissions())
+            .Where(permission => permission.Scope == PermissionScope.Project && permission.Module != "ProjectAccess")
+            .Select(permission => permission.Module)
+            .ToHashSet();
+
+        using var scope = host.ServicesForTests.CreateScope();
+        var composed = scope.ServiceProvider.GetServices<IPermissionCatalog>().SelectMany(c => c.GetPermissions()).Select(p => p.Module).ToHashSet();
+
+        Assert.NotEmpty(declaringModules);
+        Assert.Empty(declaringModules.Except(composed));
     }
 }
