@@ -60,7 +60,7 @@ public sealed class AgileTaskStatusSubmissionService(
             return Result.Failure<AgileTaskStatusSubmissionDto>(Error.NotFound("Agile task not found."));
         }
 
-        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.SubmitStatus, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.SubmitStatus, new ScopedItem(task.ResponsibleUserId), cancellationToken) is { } notAllowed)
         {
             return Result.Failure<AgileTaskStatusSubmissionDto>(notAllowed);
         }

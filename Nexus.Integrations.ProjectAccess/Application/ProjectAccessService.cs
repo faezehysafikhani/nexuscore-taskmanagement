@@ -46,7 +46,7 @@ public sealed class ProjectAccessService(
             return Result.Failure<RoleTemplateDto>(ProjectAccessErrors.UnknownRole);
         }
 
-        var notPerProject = request.PermissionNames.Where(name => !scoped.Contains(name)).Distinct().ToList();
+        var notPerProject = request.PermissionNames.Where(name => !scoped.NamesFor(roleKey).Contains(name)).Distinct().ToList();
         if (notPerProject.Count > 0)
         {
             return Result.Failure<RoleTemplateDto>(ProjectAccessErrors.NotPerProject(notPerProject));
@@ -97,7 +97,7 @@ public sealed class ProjectAccessService(
             return Result.Failure<ProjectRoleAccessDto>(ProjectAccessErrors.NotAllowed);
         }
 
-        var notPerProject = request.Cells.Select(cell => cell.PermissionName).Where(name => !scoped.Contains(name)).Distinct().ToList();
+        var notPerProject = request.Cells.Select(cell => cell.PermissionName).Where(name => !scoped.NamesFor(roleKey).Contains(name)).Distinct().ToList();
         if (notPerProject.Count > 0)
         {
             return Result.Failure<ProjectRoleAccessDto>(ProjectAccessErrors.NotPerProject(notPerProject));
@@ -195,7 +195,7 @@ public sealed class ProjectAccessService(
     }
 
     private List<ProjectPermissionInfoDto> PermissionInfos() =>
-        scoped.All.Select(definition => new ProjectPermissionInfoDto(definition.Name, definition.Module, definition.Description)).ToList();
+        scoped.All.Select(definition => new ProjectPermissionInfoDto(definition.Name, definition.Module, definition.Description, definition.AppliesToItemResponsible)).ToList();
 
     private RoleTemplateDto ToTemplateDto(string roleKey, IReadOnlyList<ProjectRoleDefinition> stored) =>
         new(roleKey, ProjectRoleKeys.TitleOf(roleKey),
@@ -210,7 +210,7 @@ public sealed class ProjectAccessService(
             ? new Dictionary<string, bool>(StringComparer.Ordinal)
             : overrides.Where(row => row.RoleId == roleId).ToDictionary(row => row.PermissionName, row => row.IsGranted, StringComparer.Ordinal);
 
-        var cells = scoped.All.Select(definition =>
+        var cells = scoped.All.Where(definition => scoped.NamesFor(roleKey).Contains(definition.Name)).Select(definition =>
         {
             var inTemplate = template.Contains(definition.Name);
             var granted = differences.TryGetValue(definition.Name, out var overridden) ? overridden : inTemplate;

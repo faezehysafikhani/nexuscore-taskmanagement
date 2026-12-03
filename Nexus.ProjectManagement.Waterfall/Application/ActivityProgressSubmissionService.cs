@@ -82,7 +82,7 @@ public sealed class ActivityProgressSubmissionService(
             return Result.Failure<ActivityProgressSubmissionDto>(Error.NotFound("Activity not found."));
         }
 
-        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.SubmitProgress, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.SubmitProgress, new ScopedItem(activity.ResponsibleUserId), cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityProgressSubmissionDto>(notAllowed);
         }

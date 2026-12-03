@@ -11,6 +11,7 @@ public sealed class ProjectScopedPermissions
 {
     private readonly IReadOnlyList<PermissionDefinition> _all;
     private readonly HashSet<string> _names;
+    private readonly HashSet<string> _forResponsible;
 
     public ProjectScopedPermissions(IEnumerable<IPermissionCatalog> catalogs)
     {
@@ -22,7 +23,14 @@ public sealed class ProjectScopedPermissions
             .ThenBy(definition => definition.Name, StringComparer.Ordinal)
             .ToList();
         _names = _all.Select(definition => definition.Name).ToHashSet(StringComparer.Ordinal);
+        _forResponsible = _all.Where(definition => definition.AppliesToItemResponsible).Select(definition => definition.Name).ToHashSet(StringComparer.Ordinal);
     }
+
+    /// <summary>The permissions the item's responsible person can hold there (the only ones the "responsible" role has cells for).</summary>
+    public IReadOnlySet<string> ForResponsible => _forResponsible;
+
+    /// <summary>The permissions a role has a cell for: every per-project permission, except that the responsible role has only its own few.</summary>
+    public IReadOnlySet<string> NamesFor(string roleKey) => roleKey == ProjectRoleKeys.Responsible ? _forResponsible : _names;
 
     public IReadOnlyList<PermissionDefinition> All => _all;
 
@@ -39,6 +47,8 @@ public sealed class ProjectScopedPermissions
     {
         ProjectRoleKeys.Owner or ProjectRoleKeys.Manager => _names,
         ProjectRoleKeys.Member => _names.Where(name => name.EndsWith(".View", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.Ordinal),
+        // Whoever is responsible for an activity reports its progress and sends its status; nothing else of the activity is theirs.
+        ProjectRoleKeys.Responsible => _forResponsible,
         _ => new HashSet<string>(StringComparer.Ordinal)
     };
 }
@@ -56,6 +66,6 @@ public static class ProjectRoleTemplates
         var stored = storedRoles.FirstOrDefault(role => role.Key == roleKey);
         return stored is null
             ? scoped.DefaultsFor(roleKey)
-            : stored.Permissions.Select(permission => permission.PermissionName).Where(scoped.Contains).ToHashSet(StringComparer.Ordinal);
+            : stored.Permissions.Select(permission => permission.PermissionName).Where(scoped.NamesFor(roleKey).Contains).ToHashSet(StringComparer.Ordinal);
     }
 }

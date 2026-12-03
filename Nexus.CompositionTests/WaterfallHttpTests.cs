@@ -181,4 +181,44 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
             await AssertRoutesAsync(scene.Member, ids, route => route.Permission == held, $"member holding only {held}");
         }
     }
+
+    [Fact]
+    public async Task WhoIsResponsibleForAnActivity_ReportsItsProgress_ButNotAnothersAndNothingElse()
+    {
+        var (ids, scene) = await SeedAsync();
+        var admin = await host.UserAsync(ids.Tenant, ProjectPermissions.ManageAll);
+        var own = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/activities", new
+        {
+            tenantId = ids.Tenant, projectId = ids.Project, name = "Mine", startDate = Start, endDate = Start.AddDays(9), durationDays = 10, weight = 10,
+            responsibleUserId = scene.Member.Id,
+        });
+        object Report(Guid activity) => new { tenantId = ids.Tenant, projectId = ids.Project, activityId = activity, progress = 40 };
+
+        // The member's role only looks; being responsible for this one activity lets them report on it.
+        Assert.NotEqual(HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Post, $"{Base}/progress-submissions", Report(own))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Post, $"{Base}/progress-submissions", Report(ids.ActivityA))).StatusCode);
+        // Reporting is all of it: the activity itself is not theirs to change.
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Put, $"{Base}/activities/{own}", new { name = "Renamed", weight = 10 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Delete, $"{Base}/activities/{own}", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AProjectCanTakeTheResponsiblePersonsRightToReport()
+    {
+        var (ids, scene) = await SeedAsync();
+        var admin = await host.UserAsync(ids.Tenant, ProjectPermissions.ManageAll);
+        var own = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/activities", new
+        {
+            tenantId = ids.Tenant, projectId = ids.Project, name = "Mine", startDate = Start, endDate = Start.AddDays(9), durationDays = 10, weight = 10,
+            responsibleUserId = scene.Member.Id,
+        });
+        var denied = await host.SendAsync(admin, HttpMethod.Put, $"/api/project-management/access/projects/{ids.Project}/roles/Responsible/overrides",
+            new { cells = new[] { new { permissionName = WaterfallPermissions.SubmitProgress, granted = false } } });
+        Assert.Equal(HttpStatusCode.OK, denied.StatusCode);
+
+        var report = await host.SendAsync(scene.Member, HttpMethod.Post, $"{Base}/progress-submissions",
+            new { tenantId = ids.Tenant, projectId = ids.Project, activityId = own, progress = 40 });
+
+        Assert.Equal(HttpStatusCode.Forbidden, report.StatusCode);
+    }
 }

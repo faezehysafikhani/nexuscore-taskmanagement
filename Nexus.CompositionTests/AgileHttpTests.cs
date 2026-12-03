@@ -147,4 +147,18 @@ public sealed class AgileHttpTests(ProjectRolesEnabledHost host) : IClassFixture
             await AssertRoutesAsync(scene.Member, ids, route => route.Permission == held, $"member holding only {held}");
         }
     }
+
+    [Fact]
+    public async Task WhoIsResponsibleForATask_SendsItsStatus_ButNotAnothersAndNothingElse()
+    {
+        var (ids, scene) = await SeedAsync();
+        var admin = await host.UserAsync(ids.Tenant, ProjectPermissions.ManageAll);
+        var own = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/tasks",
+            new { tenantId = ids.Tenant, projectId = ids.Project, title = "Mine", priority = "Medium", responsibleUserId = scene.Member.Id });
+        object Submit(Guid task) => new { tenantId = ids.Tenant, projectId = ids.Project, taskId = task, status = "InProgress" };
+
+        Assert.NotEqual(System.Net.HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Post, $"{Base}/status-submissions", Submit(own))).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Post, $"{Base}/status-submissions", Submit(ids.TaskA))).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await host.SendAsync(scene.Member, HttpMethod.Put, $"{Base}/tasks/{own}", new { title = "Renamed", priority = "High" })).StatusCode);
+    }
 }

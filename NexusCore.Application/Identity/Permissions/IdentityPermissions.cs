@@ -88,4 +88,7 @@ public enum PermissionScope
 }
 
 /// <param name="Scope">Optional and <see cref="PermissionScope.Global"/> by default, so every existing definition is unchanged.</param>
-public sealed record PermissionDefinition(string Name, string Module, string Description, PermissionScope Scope = PermissionScope.Global);
+/// <param name="AppliesToItemResponsible">For a project-scoped permission on one item of a project (an activity, a task): whoever is
+/// responsible for that item may hold it there, through the project's "responsible" role. Off by default.</param>
+public sealed record PermissionDefinition(
+    string Name, string Module, string Description, PermissionScope Scope = PermissionScope.Global, bool AppliesToItemResponsible = false);

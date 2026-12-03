@@ -188,7 +188,7 @@ public sealed class ProjectRoleAccessTests
         Assert.Equal([RisksEdit], await HeldAsync(As(db, project, TeamMember), project));
         // The other roles were stored with the defaults they had, so they hold what they held.
         Assert.Contains(RisksEdit, await HeldAsync(As(db, project, Manager), project));
-        Assert.Equal(3, await db.Roles.CountAsync());
+        Assert.Equal(ProjectRoleKeys.All.Count, await db.Roles.CountAsync());
     }
 
     [Fact]
@@ -461,5 +461,81 @@ public sealed class ProjectRoleAccessTests
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IPermissionCatalog)));
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IProjectAccessRepository)));
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(ProjectAccessDbContext)));
+    }
+
+    // ---------------------------------------------------------------- the responsible for an item
+
+    private const string Report = "Progress.Report";
+
+    private static readonly IPermissionCatalog WithItemPermission = new Catalog(
+        new PermissionDefinition(RisksView, "RiskManagement", "مشاهده", PermissionScope.Project),
+        new PermissionDefinition(RisksEdit, "RiskManagement", "ویرایش", PermissionScope.Project),
+        new PermissionDefinition(Report, "WaterfallPlanning", "ثبت پیشرفت", PermissionScope.Project, AppliesToItemResponsible: true),
+        new PermissionDefinition(ProjectAccessPermissions.ManageProject, "ProjectAccess", "تعیین", PermissionScope.Project));
+
+    private static readonly Guid Another = Guid.NewGuid();
+
+    [Fact]
+    public async Task WhoIsResponsibleForAnItem_HoldsTheResponsibleRolesPermissionsThere_AndOnlyThere()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+        var member = As(db, project, TeamMember, catalog: WithItemPermission).Resolver;
+
+        Assert.False(await member.HasAsync(project.Id, Report, default));
+        Assert.True(await member.HasAsync(project.Id, Report, new ScopedItem(TeamMember), default));
+        Assert.False(await member.HasAsync(project.Id, Report, new ScopedItem(Another), default));
+        Assert.False(await member.HasAsync(project.Id, Report, new ScopedItem(null), default));
+        // It is the item's, not the project's: nothing is added to what the person holds in the project.
+        Assert.DoesNotContain(Report, await member.ListAsync(project.Id, default));
+    }
+
+    [Fact]
+    public async Task TheResponsibleRoleHasCellsOnlyForPermissionsThatApplyToIt()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+        var admin = As(db, project, Admin, [ProjectPermissions.ManageAll], catalog: WithItemPermission).Service;
+
+        var templates = (await admin.GetTemplatesAsync(default)).Value!;
+        var matrix = (await admin.GetProjectAsync(project.Id, default)).Value!;
+        var refused = await admin.SetTemplateAsync(ProjectRoleKeys.Responsible, new SetRoleTemplateRequest([Report, RisksEdit]), default);
+
+        Assert.Equal([Report], templates.Roles.Single(r => r.Key == ProjectRoleKeys.Responsible).PermissionNames);
+        Assert.Equal([Report], matrix.Roles.Single(r => r.Key == ProjectRoleKeys.Responsible).Permissions.Select(c => c.Name));
+        Assert.True(templates.Permissions.Single(p => p.Name == Report).AppliesToResponsible);
+        Assert.False(templates.Permissions.Single(p => p.Name == RisksEdit).AppliesToResponsible);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains(RisksEdit, refused.Error.Message);
+    }
+
+    [Fact]
+    public async Task AProjectCanTakeTheResponsiblePersonsRightAway_OrGiveItWhereTheTemplateDoesNot()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+        var admin = As(db, project, Admin, [ProjectPermissions.ManageAll], catalog: WithItemPermission).Service;
+
+        Assert.True((await admin.SetOverridesAsync(project.Id, ProjectRoleKeys.Responsible, new SetRoleOverridesRequest([new RoleOverrideCell(Report, false)]), default)).IsSuccess);
+        Assert.False(await As(db, project, TeamMember, catalog: WithItemPermission).Resolver.HasAsync(project.Id, Report, new ScopedItem(TeamMember), default));
+
+        Assert.True((await admin.ResetOverridesAsync(project.Id, ProjectRoleKeys.Responsible, default)).IsSuccess);
+        Assert.True(await As(db, project, TeamMember, catalog: WithItemPermission).Resolver.HasAsync(project.Id, Report, new ScopedItem(TeamMember), default));
+
+        // The tenant's own template, once edited, rules for projects that do not differ.
+        Assert.True((await admin.SetTemplateAsync(ProjectRoleKeys.Responsible, new SetRoleTemplateRequest([]), default)).IsSuccess);
+        Assert.False(await As(db, project, TeamMember, catalog: WithItemPermission).Resolver.HasAsync(project.Id, Report, new ScopedItem(TeamMember), default));
+    }
+
+    [Fact]
+    public async Task TheResponsibleRole_NeverReachesAnotherTenantsProject_OrAnUnknownOne()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+        var otherTenant = As(db, project, TeamMember, tenant: Guid.NewGuid(), catalog: WithItemPermission).Resolver;
+        var unknownProject = As(db, project, TeamMember, catalog: WithItemPermission).Resolver;
+
+        Assert.False(await otherTenant.HasAsync(project.Id, Report, new ScopedItem(TeamMember), default));
+        Assert.False(await unknownProject.HasAsync(Guid.NewGuid(), Report, new ScopedItem(TeamMember), default));
     }
 }

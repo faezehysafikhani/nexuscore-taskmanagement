@@ -12,7 +12,11 @@ public static class ProjectRoleKeys
     public const string Manager = "Manager";
     public const string Member = "Member";
 
-    public static IReadOnlyList<string> All { get; } = [Owner, Manager, Member];
+    /// <summary>Not a role a person is given: whoever is responsible for an activity or task holds it in that one item (for the few
+    /// permissions that apply to it, see <see cref="NexusCore.Application.Identity.Permissions.PermissionDefinition.AppliesToItemResponsible"/>).</summary>
+    public const string Responsible = "Responsible";
+
+    public static IReadOnlyList<string> All { get; } = [Owner, Manager, Member, Responsible];
 
     public static bool IsKnown(string key) => All.Contains(key, StringComparer.Ordinal);
 
@@ -21,6 +25,7 @@ public static class ProjectRoleKeys
         Owner => "مالک پروژه",
         Manager => "مدیر پروژه",
         Member => "عضو تیم پروژه",
+        Responsible => "مسئول فعالیت",
         _ => key
     };
 
@@ -29,6 +34,7 @@ public static class ProjectRoleKeys
         Owner => 1,
         Manager => 2,
         Member => 3,
+        Responsible => 4,
         _ => int.MaxValue
     };
 }

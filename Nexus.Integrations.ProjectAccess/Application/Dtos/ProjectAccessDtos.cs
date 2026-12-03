@@ -1,6 +1,7 @@
 namespace Nexus.Integrations.ProjectAccess.Application.Dtos;
 
-public sealed record ProjectPermissionInfoDto(string Name, string Module, string Description);
+/// <param name="AppliesToResponsible">The responsible-for-the-item role has a cell for this permission.</param>
+public sealed record ProjectPermissionInfoDto(string Name, string Module, string Description, bool AppliesToResponsible = false);
 
 /// <param name="IsCustomized">False while the tenant still follows the built-in defaults; true once its template was edited.</param>
 public sealed record RoleTemplateDto(string Key, string Title, IReadOnlyList<string> PermissionNames, bool IsCustomized);

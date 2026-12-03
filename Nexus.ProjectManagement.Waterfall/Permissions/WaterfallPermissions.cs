@@ -37,7 +37,7 @@ public static class WaterfallPermissions
         new(Edit, "WaterfallPlanning", "ویرایش فعالیت‌ها و پیشرفت ساختار شکست کار", PermissionScope.Project),
         new(Delete, "WaterfallPlanning", "حذف فعالیت‌های ساختار شکست کار", PermissionScope.Project),
         new(Submit, "WaterfallPlanning", "ارسال فعالیت‌ها برای تأیید", PermissionScope.Project),
-        new(SubmitProgress, "WaterfallPlanning", "ثبت گزارش پیشرفت فعالیت برای تأیید", PermissionScope.Project),
+        new(SubmitProgress, "WaterfallPlanning", "ثبت گزارش پیشرفت فعالیت برای تأیید", PermissionScope.Project, AppliesToItemResponsible: true),
         new(ManageSchedule, "WaterfallPlanning", "مدیریت زمان‌بندی: وابستگی‌ها، محاسبه برنامه، خط مبنا و اسنپ‌شات پیشرفت", PermissionScope.Project),
         new(ConfirmProgress, "WaterfallPlanning", "ثبت درصد پیشرفت تأییدی هنگام رد گزارش پیشرفت (برای تأییدکنندگان)")
     ];

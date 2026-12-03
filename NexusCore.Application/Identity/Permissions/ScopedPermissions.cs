@@ -2,6 +2,10 @@ using NexusCore.SharedKernel.Results;
 
 namespace NexusCore.Application.Identity.Permissions;
 
+/// <summary>What a decider may need to know about the single item a permission is asked for (an activity, a task) within its scope.</summary>
+/// <param name="ResponsibleUserId">The person responsible for the item, if it has one.</param>
+public sealed record ScopedItem(Guid? ResponsibleUserId);
+
 /// <summary>
 /// Decides permissions of one <see cref="PermissionScope"/> for the signed-in user, in one item of that scope (a project, for
 /// <see cref="PermissionScope.Project"/>). Registered by whatever a host installs to decide that scope - for projects, the project-roles
@@ -19,6 +23,13 @@ public interface IScopedPermissionDecider
     /// (a background job) the answer is yes.
     /// </summary>
     Task<bool> HasAsync(Guid scopeId, string permission, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The same question for one item inside the scope. A decider that knows nothing item-specific answers as for the scope
+    /// (the default), so deciders written before items existed are unchanged.
+    /// </summary>
+    Task<bool> HasAsync(Guid scopeId, string permission, ScopedItem item, CancellationToken cancellationToken) =>
+        HasAsync(scopeId, permission, cancellationToken);
 }
 
 /// <summary>
@@ -29,6 +40,9 @@ public interface IScopedPermissionAuthorizer
 {
     /// <summary>True when allowed. With no decider registered for <paramref name="scope"/>, always true.</summary>
     Task<bool> HasAsync(PermissionScope scope, Guid scopeId, string permission, CancellationToken cancellationToken);
+
+    /// <summary>The same for one item inside the scope (see <see cref="ScopedItem"/>).</summary>
+    Task<bool> HasAsync(PermissionScope scope, Guid scopeId, string permission, ScopedItem item, CancellationToken cancellationToken);
 }
 
 /// <summary>Asks the decider registered for the scope; with none, allows.</summary>
@@ -39,6 +53,11 @@ public sealed class ScopedPermissionAuthorizer(IEnumerable<IScopedPermissionDeci
     public Task<bool> HasAsync(PermissionScope scope, Guid scopeId, string permission, CancellationToken cancellationToken) =>
         _deciders.FirstOrDefault(decider => decider.Scope == scope) is { } decider
             ? decider.HasAsync(scopeId, permission, cancellationToken)
+            : Task.FromResult(true);
+
+    public Task<bool> HasAsync(PermissionScope scope, Guid scopeId, string permission, ScopedItem item, CancellationToken cancellationToken) =>
+        _deciders.FirstOrDefault(decider => decider.Scope == scope) is { } decider
+            ? decider.HasAsync(scopeId, permission, item, cancellationToken)
             : Task.FromResult(true);
 }
 
@@ -59,6 +78,13 @@ public static class ScopedPermissionAuthorizerExtensions
     public static async Task<Error?> RequireAsync(
         this IScopedPermissionAuthorizer? authorizer, PermissionScope scope, Guid scopeId, string permission, CancellationToken cancellationToken) =>
         authorizer is null || await authorizer.HasAsync(scope, scopeId, permission, cancellationToken)
+            ? null
+            : ScopedPermissionErrors.Denied(scope);
+
+    /// <summary>Like <see cref="RequireAsync(IScopedPermissionAuthorizer?, PermissionScope, Guid, string, CancellationToken)"/>, for one item (see <see cref="ScopedItem"/>).</summary>
+    public static async Task<Error?> RequireAsync(
+        this IScopedPermissionAuthorizer? authorizer, PermissionScope scope, Guid scopeId, string permission, ScopedItem item, CancellationToken cancellationToken) =>
+        authorizer is null || await authorizer.HasAsync(scope, scopeId, permission, item, cancellationToken)
             ? null
             : ScopedPermissionErrors.Denied(scope);
 

@@ -47,6 +47,46 @@ public sealed class ProjectPermissionResolver(
             : (await ListAsync(projectId, cancellationToken)).Contains(permission);
     }
 
+    /// <summary>
+    /// The same for one item (an activity, a task). Besides what the person's roles in the project give, whoever is responsible for
+    /// the item holds, in that item, what the project's "responsible" role holds (only permissions that apply to it).
+    /// </summary>
+    public async Task<bool> HasAsync(Guid projectId, string permission, ScopedItem item, CancellationToken cancellationToken)
+    {
+        if (await HasAsync(projectId, permission, cancellationToken))
+        {
+            return true;
+        }
+
+        return currentUser.UserId is { } userId && item.ResponsibleUserId == userId && scoped.ForResponsible.Contains(permission)
+            && (await ListResponsibleAsync(projectId, cancellationToken)).Contains(permission);
+    }
+
+    private readonly Dictionary<Guid, IReadOnlySet<string>> _heldAsResponsible = [];
+
+    private async Task<IReadOnlySet<string>> ListResponsibleAsync(Guid projectId, CancellationToken cancellationToken)
+    {
+        if (_heldAsResponsible.TryGetValue(projectId, out var held))
+        {
+            return held;
+        }
+
+        held = new HashSet<string>(StringComparer.Ordinal);
+        var project = await projects.GetByIdAsync(projectId, cancellationToken);
+        if (project is not null && (currentUser.TenantId is not { } tenant || tenant == project.TenantId))
+        {
+            var granted = GrantedBy(
+                ProjectRoleKeys.Responsible,
+                await access.ListRolesAsync(project.TenantId, cancellationToken),
+                await access.ListOverridesAsync(projectId, cancellationToken));
+            // What a held permission needs comes with it, but only what the responsible role itself has cells for (so no project-wide view).
+            held = PermissionPrerequisites.Expand(granted).Where(scoped.ForResponsible.Contains).ToHashSet(StringComparer.Ordinal);
+        }
+
+        _heldAsResponsible[projectId] = held;
+        return held;
+    }
+
     /// <summary>Every project-scoped permission the signed-in user holds in the project (for the UI to show or hide actions).</summary>
     public async Task<IReadOnlySet<string>> ListAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -106,22 +146,31 @@ public sealed class ProjectPermissionResolver(
         var granted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var roleKey in roleKeys)
         {
-            var template = ProjectRoleTemplates.PermissionsOf(roleKey, storedRoles, scoped);
-            var roleId = storedRoles.FirstOrDefault(role => role.Key == roleKey)?.Id;
-            var differences = roleId is null
-                ? new Dictionary<string, bool>(StringComparer.Ordinal)
-                : overrides.Where(row => row.RoleId == roleId).ToDictionary(row => row.PermissionName, row => row.IsGranted, StringComparer.Ordinal);
-
-            foreach (var name in scoped.Names)
-            {
-                if (differences.TryGetValue(name, out var overridden) ? overridden : template.Contains(name))
-                {
-                    granted.Add(name);
-                }
-            }
+            granted.UnionWith(GrantedBy(roleKey, storedRoles, overrides));
         }
 
         // What a held permission needs comes with it, as for every other grant; only per-project ones are answered here.
         return PermissionPrerequisites.Expand(granted).Where(scoped.Contains).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>What one role holds in the project: its cells where the project overrides them, the tenant's template elsewhere.</summary>
+    private HashSet<string> GrantedBy(string roleKey, IReadOnlyList<ProjectRoleDefinition> storedRoles, IReadOnlyList<ProjectRoleOverride> overrides)
+    {
+        var template = ProjectRoleTemplates.PermissionsOf(roleKey, storedRoles, scoped);
+        var roleId = storedRoles.FirstOrDefault(role => role.Key == roleKey)?.Id;
+        var differences = roleId is null
+            ? new Dictionary<string, bool>(StringComparer.Ordinal)
+            : overrides.Where(row => row.RoleId == roleId).ToDictionary(row => row.PermissionName, row => row.IsGranted, StringComparer.Ordinal);
+
+        var granted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in scoped.NamesFor(roleKey))
+        {
+            if (differences.TryGetValue(name, out var overridden) ? overridden : template.Contains(name))
+            {
+                granted.Add(name);
+            }
+        }
+
+        return granted;
     }
 }

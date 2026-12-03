@@ -28,7 +28,7 @@ public static class AgilePermissions
         new(Edit, "AgilePlanning", "ویرایش وظایف چابک", PermissionScope.Project),
         new(Delete, "AgilePlanning", "حذف وظایف چابک", PermissionScope.Project),
         new(Submit, "AgilePlanning", "ارسال وظایف چابک برای تأیید", PermissionScope.Project),
-        new(SubmitStatus, "AgilePlanning", "ارسال درخواست تغییر وضعیت وظیفه چابک برای تأیید", PermissionScope.Project),
+        new(SubmitStatus, "AgilePlanning", "ارسال درخواست تغییر وضعیت وظیفه چابک برای تأیید", PermissionScope.Project, AppliesToItemResponsible: true),
         new(ManageSprints, "AgilePlanning", "مدیریت اسپرینت‌ها: ایجاد، شروع، پایان و تخصیص وظایف", PermissionScope.Project)
     ];
 }
