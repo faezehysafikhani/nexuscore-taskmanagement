@@ -5,7 +5,7 @@ namespace Nexus.ProjectManagement.Progress.Permissions;
 /// <summary>
 /// Every permission here is decided in one project (<see cref="PermissionScope.Project"/>): <c>DelayReasonService</c> asks the project's
 /// roles before each operation. In a host that has not installed project roles the scope is not in force and these stay ordinary
-/// organization-wide permissions. (The progress-report permissions of the same module are not migrated yet.)
+/// organization-wide permissions.
 /// </summary>
 public static class DelayReasonPermissions
 {

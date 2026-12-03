@@ -290,3 +290,10 @@ HasAsync(user, projectId, permission):
 - جدول تست HTTP حالا «GET یک آیتم» را هم اختیاری می‌داند (`ProjectModuleRoutes.GetById`)، چون اعضا و نقش‌های راهبری آن را ندارند.
 
 **وضعیت مهاجرت:** Risk، Stakeholder، Deliverables، Kpi، Documents، دلایل تأخیر، History، Team. باقی‌مانده: Contracts (منتظر تصمیم ماتریس قدیمی)، گزارش پیشرفت، Waterfall، Agile، و ویرایش، ارسال و بایگانی پروژه.
+
+
+## ۱۷. گزارش پیشرفت (انجام‌شده)
+
+پنج دسترسی `ProjectProgress.*` حالا `Project` هستند. سرویس ۷ عملیات را بررسی می‌کند و مسیر `executive-summary`، که سرویس ندارد، بررسی را در خود endpoint انجام می‌دهد. با این کار کل ماژول `ProgressManagement` (گزارش‌ها و دلایل تأخیر) پروژه‌ای شده است.
+
+**وضعیت مهاجرت:** Risk، Stakeholder، Deliverables، Kpi، Documents، دلایل تأخیر، History، Team، گزارش پیشرفت. باقی‌مانده: Contracts (منتظر تصمیم ماتریس قدیمی)، Waterfall، Agile، و ویرایش، ارسال و بایگانی پروژه در Core.

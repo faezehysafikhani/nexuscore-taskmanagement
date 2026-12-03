@@ -492,6 +492,22 @@ public static class ProjectScopedModules
                 "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
             ],
         },
+        new("ProgressUpdates", "/api/project-management/progress-updates",
+            ProgressPermissions.View, ProgressPermissions.Create, ProgressPermissions.Edit, ProgressPermissions.Delete,
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new
+            {
+                tenantId = tenant, projectId = project, statusDescription = "On track", registerDate = "2026-10-12", plannedProgress = 40, actualProgress = 35,
+            })),
+            new { statusDescription = "Changed", plannedProgress = 45, actualProgress = 40 },
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit | ProjectModuleRoutes.GetById)
+        {
+            ExtraRoutes = (project, _) => [(HttpMethod.Get, $"/executive-summary?projectId={project}", null)],
+            KnownRoutes =
+            [
+                "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
+                "GET /executive-summary",
+            ],
+        },
         new("TeamMembers", "/api/project-management/team/members",
             TeamPermissions.View, TeamPermissions.ManageMembers, TeamPermissions.ManageMembers, TeamPermissions.ManageMembers,
             async (host, tenant, project) => new ItemRequest(new { tenantId = tenant, projectId = project, userId = (await host.UserAsync(tenant)).Id, roleTitle = "Engineer" }),

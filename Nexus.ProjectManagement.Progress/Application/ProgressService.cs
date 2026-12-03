@@ -1,6 +1,8 @@
 using Nexus.ProjectManagement.Progress.Application.Dtos;
 using Nexus.ProjectManagement.Progress.Domain;
+using Nexus.ProjectManagement.Progress.Permissions;
 using NexusCore.Application.Approvals;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Progress.Application;
@@ -10,11 +12,13 @@ namespace Nexus.ProjectManagement.Progress.Application;
 public sealed class ProgressService(
     IProgressRepository repository,
     IProgressUnitOfWork unitOfWork,
-    IApprovalRequester approvalRequester) : IProgressService
+    IApprovalRequester approvalRequester,
+    IScopedPermissionAuthorizer? permissions = null) : IProgressService
 {
     public async Task<Result<IReadOnlyList<ProgressUpdateDto>>> ListForProjectsAsync(ListProgressUpdatesForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose progress reports the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), ProgressPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<ProgressUpdateDto>>([]);
@@ -26,6 +30,11 @@ public sealed class ProgressService(
 
     public async Task<Result<IReadOnlyList<ProgressUpdateDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, ProgressPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ProgressUpdateDto>>(notAllowed);
+        }
+
         var updates = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<ProgressUpdateDto>>(updates.Select(ToDto).ToList());
     }
@@ -33,13 +42,26 @@ public sealed class ProgressService(
     public async Task<Result<ProgressUpdateDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var update = await repository.GetByIdAsync(id, cancellationToken);
-        return update is null
-            ? Result.Failure<ProgressUpdateDto>(Error.NotFound("Progress update not found."))
-            : Result.Success(ToDto(update));
+        if (update is null)
+        {
+            return Result.Failure<ProgressUpdateDto>(Error.NotFound("Progress update not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(update));
     }
 
     public async Task<Result<ProgressUpdateDto>> CreateAsync(CreateProgressUpdateRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, ProgressPermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
         var update = new ProgressUpdate(Guid.NewGuid(), request.TenantId, request.ProjectId, request.RegisterDate, request.PlannedProgress, request.ActualProgress);
         update.UpdateDetails(request.StatusDescription, request.PlannedProgress, request.ActualProgress, request.DelayReasons);
 
@@ -54,6 +76,11 @@ public sealed class ProgressService(
         if (update is null)
         {
             return Result.Failure<ProgressUpdateDto>(Error.NotFound("Progress update not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProgressUpdateDto>(notAllowed);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -75,6 +102,11 @@ public sealed class ProgressService(
             return Result.Failure(Error.NotFound("Progress update not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, progressUpdate.ProjectId, ProgressPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         // An approval request is already open for this progress update; deleting it now would leave the
         // workflow instance pointing at a subject that no longer exists.
         if (progressUpdate.ApprovalStatus == ApprovalStatus.PendingApproval)
@@ -93,6 +125,11 @@ public sealed class ProgressService(
         if (update is null)
         {
             return Result.Failure<ProgressUpdateDto>(Error.NotFound("Progress update not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProgressUpdateDto>(notAllowed);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.

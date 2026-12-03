@@ -5,6 +5,8 @@ using Nexus.ProjectManagement.Progress.Application;
 using Nexus.ProjectManagement.Progress.Application.Dtos;
 using Nexus.ProjectManagement.Progress.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
+using NexusCore.Application.Identity.Permissions;
 
 namespace Nexus.ProjectManagement.Progress.Endpoints;
 
@@ -42,8 +44,16 @@ public static class ProgressEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(ProgressPermissions.Submit);
 
-        group.MapGet("/executive-summary", async (Guid projectId, [FromServices] IExecutiveSummaryGenerator? generator, CancellationToken cancellationToken) =>
+        group.MapGet("/executive-summary", async (
+                Guid projectId, [FromServices] IExecutiveSummaryGenerator? generator, [FromServices] IScopedPermissionAuthorizer? permissions,
+                CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own, so the per-project permission is asked here.
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, ProgressPermissions.View, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (generator is null)
                 {
                     return Results.Problem("AI executive summary generation is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);

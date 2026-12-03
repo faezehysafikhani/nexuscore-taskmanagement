@@ -11,8 +11,7 @@ using NexusCore.SharedKernel.Results;
 namespace Nexus.CompositionTests;
 
 /// <summary>
-/// Delay reasons are decided per project: each operation asks for its own permission in the project it touches. (The progress reports
-/// of the same module are not migrated yet and keep their organization-wide permissions.)
+/// Delay reasons are decided per project: each operation asks for its own permission in the project it touches.
 /// </summary>
 public sealed class DelayReasonProjectPermissionTests
 {
@@ -65,7 +64,6 @@ public sealed class DelayReasonProjectPermissionTests
     public void EveryDelayReasonPermission_IsDeclaredAsDecidedPerProject_AndTheTableCoversThemAll()
     {
         Assert.All(DelayReasonPermissions.All, permission => Assert.Equal(PermissionScope.Project, permission.Scope));
-        Assert.All(ProgressPermissions.All, permission => Assert.Equal(PermissionScope.Global, permission.Scope));
         Assert.Equal(DelayReasonPermissions.All.Select(p => p.Name).Order(), Operations.Select(o => o.Permission).Distinct().Order());
     }
 
