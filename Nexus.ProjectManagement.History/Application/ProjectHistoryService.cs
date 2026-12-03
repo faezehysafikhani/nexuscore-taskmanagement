@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Nexus.ProjectManagement.History.Application.Dtos;
 using Nexus.ProjectManagement.History.Domain;
+using Nexus.ProjectManagement.History.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.History.Application;
@@ -10,7 +12,7 @@ public interface IProjectHistoryService
     Task<Result<ProjectHistoryPageDto>> QueryAsync(ProjectHistoryQuery query, CancellationToken cancellationToken);
 }
 
-public sealed class ProjectHistoryService(IProjectHistoryRepository repository) : IProjectHistoryService
+public sealed class ProjectHistoryService(IProjectHistoryRepository repository, IScopedPermissionAuthorizer? permissions = null) : IProjectHistoryService
 {
     public const int MaxPageSize = 200;
 
@@ -19,6 +21,11 @@ public sealed class ProjectHistoryService(IProjectHistoryRepository repository) 
         if (query.ProjectId == Guid.Empty)
         {
             return Result.Failure<ProjectHistoryPageDto>(Error.Validation("A project is required."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, query.ProjectId, ProjectHistoryPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectHistoryPageDto>(notAllowed);
         }
 
         if (query.From is not null && query.To is not null && query.To < query.From)

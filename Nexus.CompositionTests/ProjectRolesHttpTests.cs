@@ -34,6 +34,10 @@ using Nexus.ProjectManagement.Documents;
 using Nexus.ProjectManagement.Documents.Endpoints;
 using Nexus.ProjectManagement.Documents.Infrastructure;
 using Nexus.ProjectManagement.Documents.Permissions;
+using Nexus.ProjectManagement.History;
+using Nexus.ProjectManagement.History.Endpoints;
+using Nexus.ProjectManagement.History.Infrastructure;
+using Nexus.ProjectManagement.History.Permissions;
 using Nexus.ProjectManagement.Kpi;
 using Nexus.ProjectManagement.Progress;
 using Nexus.ProjectManagement.Progress.Endpoints;
@@ -122,6 +126,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProjectDocumentsInfrastructure(configuration);
         builder.Services.AddProgressManagement();
         builder.Services.AddProgressManagementInfrastructure(configuration);
+        builder.Services.AddProjectHistory();
+        builder.Services.AddProjectHistoryInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -134,6 +140,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<KpiDbContext>(builder.Services);
         UseInMemory<ProjectDocumentsDbContext>(builder.Services);
         UseInMemory<ProgressDbContext>(builder.Services);
+        UseInMemory<ProjectHistoryDbContext>(builder.Services, withInterceptors: false);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -166,6 +173,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapKpiEndpoints();
         _app.MapProjectDocumentEndpoints();
         _app.MapProgressEndpoints();
+        _app.MapProjectHistoryEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -183,13 +191,22 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
-    private static void UseInMemory<TContext>(IServiceCollection services) where TContext : DbContext
+    /// <summary>
+    /// The context on an in-memory store, with the interceptors the module's own registration gives it (the history store has none on
+    /// purpose: it records what the others save, and must not record itself).
+    /// </summary>
+    private static void UseInMemory<TContext>(IServiceCollection services, bool withInterceptors = true) where TContext : DbContext
     {
         var database = Guid.NewGuid().ToString();
         services.RemoveAll<DbContextOptions<TContext>>();
-        services.AddDbContext<TContext>((provider, options) => options
-            .UseInMemoryDatabase(database)
-            .AddInterceptors(provider.GetRequiredService<AuditingInterceptor>(), provider.GetRequiredService<DomainEventDispatchInterceptor>()));
+        services.AddDbContext<TContext>((provider, options) =>
+        {
+            options.UseInMemoryDatabase(database);
+            if (withInterceptors)
+            {
+                options.AddInterceptors(provider.GetRequiredService<AuditingInterceptor>(), provider.GetRequiredService<DomainEventDispatchInterceptor>());
+            }
+        });
     }
 
     private async Task SeedAsync()
@@ -319,6 +336,24 @@ public enum ProjectModuleRoutes
 /// <c>/for-projects</c>, <c>/{id}/submit-for-approval</c> and <c>/analyze</c>. Migrating another module adds one entry to
 /// <see cref="ProjectScopedModules.All"/>.
 /// </summary>
+/// <summary>The routes of a module decided per project, as the safety net reads them.</summary>
+public interface IProjectScopedRoutes
+{
+    string Name { get; }
+
+    string BasePath { get; }
+
+    /// <summary>Every route the module maps, as "METHOD /path" relative to <see cref="BasePath"/> ("/" for the base itself).</summary>
+    IReadOnlyList<string> KnownRoutes { get; }
+}
+
+/// <summary>A read-only module decided per project: its one list route on a project (<paramref name="ListPath"/>: project -> path).</summary>
+public sealed record ProjectScopedReadOnlyModule(string Name, string BasePath, string View, Func<Guid, string> ListPath, IReadOnlyList<string> KnownRoutes)
+    : IProjectScopedRoutes
+{
+    public override string ToString() => Name;
+}
+
 /// <summary>What creates an item: the body (JSON, or any <see cref="HttpContent"/> such as an upload) and a query string for the base route.</summary>
 public sealed record ItemRequest(object Body, string Query = "");
 
@@ -332,7 +367,7 @@ public sealed record ProjectScopedModule(
     string Delete,
     Func<ProjectRolesHost, Guid, Guid, Task<ItemRequest>> NewItem,
     object UpdateItem,
-    ProjectModuleRoutes Routes)
+    ProjectModuleRoutes Routes) : IProjectScopedRoutes
 {
     /// <summary>The body of <c>PUT {base}/settings</c>: (tenant, project). Only with <see cref="ProjectModuleRoutes.Settings"/>.</summary>
     public Func<Guid, Guid, object>? Settings { get; init; }
@@ -463,6 +498,30 @@ public static class ProjectScopedModules
         return new MultipartFormDataContent { { file, "file", "charter.pdf" } };
     }
 
+    public static IReadOnlyList<ProjectScopedReadOnlyModule> ReadOnly { get; } =
+    [
+        new("History", "/api/project-management/history", ProjectHistoryPermissions.View, project => $"?projectId={project}", ["GET /"]),
+    ];
+
+    /// <summary>Every module decided per project, with or without items to create.</summary>
+    public static IEnumerable<IProjectScopedRoutes> AllRoutes => All.Cast<IProjectScopedRoutes>().Concat(ReadOnly);
+
+    public static TheoryData<string> ReadOnlyNames
+    {
+        get
+        {
+            var names = new TheoryData<string>();
+            foreach (var module in ReadOnly)
+            {
+                names.Add(module.Name);
+            }
+
+            return names;
+        }
+    }
+
+    public static ProjectScopedReadOnlyModule ReadOnlyNamed(string name) => ReadOnly.Single(module => module.Name == name);
+
     public static TheoryData<string> Names => NamesWith(ProjectModuleRoutes.None);
 
     /// <summary>The modules that have all of <paramref name="routes"/>.</summary>
@@ -573,7 +632,9 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
             .Select(permission => permission.Name)
             .Where(name => name.EndsWith(".View") || name.EndsWith(".Create") || name.EndsWith(".Edit") || name.EndsWith(".Delete"))
             .ToList();
-        var tested = ProjectScopedModules.All.SelectMany(module => new[] { module.View, module.Create, module.Edit, module.Delete }).ToHashSet();
+        var tested = ProjectScopedModules.All.SelectMany(module => new[] { module.View, module.Create, module.Edit, module.Delete })
+            .Concat(ProjectScopedModules.ReadOnly.Select(module => module.View))
+            .ToHashSet();
 
         Assert.NotEmpty(declared);
         Assert.Empty(declared.Except(tested));
@@ -954,7 +1015,7 @@ public sealed class ProjectScopedSafetyNetTests(ProjectRolesEnabledHost host) : 
 
         foreach (var (method, path, policies) in host.Endpoints().SelectMany(Describe))
         {
-            var module = ProjectScopedModules.All.FirstOrDefault(m => path == m.BasePath || path.StartsWith(m.BasePath + "/", StringComparison.Ordinal));
+            var module = ProjectScopedModules.AllRoutes.FirstOrDefault(m => path == m.BasePath || path.StartsWith(m.BasePath + "/", StringComparison.Ordinal));
             var perProject = policies.Any(policy => scopes.Of(policy) == PermissionScope.Project);
             if (module is null && !perProject)
             {
@@ -978,7 +1039,7 @@ public sealed class ProjectScopedSafetyNetTests(ProjectRolesEnabledHost host) : 
     {
         var mapped = host.Endpoints().SelectMany(Describe).Select(route => Key(route.Method, route.Path)).ToHashSet();
 
-        var stale = ProjectScopedModules.All
+        var stale = ProjectScopedModules.AllRoutes
             .SelectMany(module => module.KnownRoutes.Select(route =>
             {
                 var parts = route.Split(' ', 2);
@@ -1011,5 +1072,54 @@ public sealed class ProjectScopedSafetyNetTests(ProjectRolesEnabledHost host) : 
 
         Assert.NotEmpty(declaringModules);
         Assert.Empty(declaringModules.Except(composed));
+    }
+}
+
+/// <summary>Read-only modules decided per project (a project's history): whoever has a role in the project may read, nobody else.</summary>
+public sealed class ProjectScopedReadOnlyHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+{
+    public static TheoryData<string> Modules => ProjectScopedModules.ReadOnlyNames;
+
+    private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, string path) => (await host.SendAsync(caller, HttpMethod.Get, path)).StatusCode;
+
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task TheProjectsRolesMayRead_AndNobodyElse(string name)
+    {
+        var module = ProjectScopedModules.ReadOnlyNamed(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var path = module.BasePath + module.ListPath(s.ProjectId);
+        var claimOnly = await host.UserAsync(null, module.View);
+        var foreignAdmin = await host.UserAsync(await host.NewTenantAsync(), ProjectPermissions.ManageAll);
+        var admin = await host.UserAsync(null, ProjectPermissions.ManageAll);
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, path));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, path));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, path));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, path));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, path));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, path));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, path));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, module.BasePath + module.ListPath(Guid.NewGuid())));
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, path));
+    }
+}
+
+/// <summary>Read-only modules without project roles: the user's own permission decides, as before.</summary>
+public sealed class ProjectScopedReadOnlyDisabledHttpTests(ProjectRolesDisabledHost host) : IClassFixture<ProjectRolesDisabledHost>
+{
+    public static TheoryData<string> Modules => ProjectScopedModules.ReadOnlyNames;
+
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task TheUsersOwnPermissionDecides(string name)
+    {
+        var module = ProjectScopedModules.ReadOnlyNamed(name);
+        var manager = await host.UserAsync();
+        var path = module.BasePath + module.ListPath(await host.ProjectAsync(host.Tenant, manager.Id, manager.Id));
+        var holder = await host.UserAsync(null, module.View);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(holder, HttpMethod.Get, path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(manager, HttpMethod.Get, path)).StatusCode);
     }
 }
