@@ -25,7 +25,8 @@ public static class DependencyInjection
         services.ActivatePermissionScope(PermissionScope.Project);
         services.AddSingleton<IPermissionCatalog, ProjectAccessPermissionCatalog>();
         services.AddSingleton<ProjectScopedPermissions>();
-        services.AddScoped<IProjectPermissionResolver, ProjectPermissionResolver>();
+        services.AddScoped<ProjectPermissionResolver>();
+        services.AddScoped<IScopedPermissionDecider>(provider => provider.GetRequiredService<ProjectPermissionResolver>());
         services.AddScoped<IProjectAccessService, ProjectAccessService>();
         services.AddScoped<IProjectDeletionParticipant, ProjectAccessProjectDeletionParticipant>();
 

@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
-using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.RiskManagement.Application;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.RiskManagement.Endpoints;
@@ -76,10 +76,10 @@ public static class RiskEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(RiskPermissions.Submit);
 
-        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IRiskAnalyzer? analyzer, [FromServices] IProjectOwnershipAuthorizer? ownership, CancellationToken cancellationToken) =>
+        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IRiskAnalyzer? analyzer, [FromServices] IScopedPermissionAuthorizer? permissions, CancellationToken cancellationToken) =>
             {
                 // This route has no service of its own, so the per-project permission is asked here.
-                if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
                 {
                     return Result.Failure(notAllowed).ToApiResult();
                 }

@@ -17,6 +17,9 @@ namespace Nexus.Integrations.ProjectAccess.Application;
 /// user holds what any of their roles holds, plus what that needs (see <see cref="PermissionPrerequisites"/>).</item>
 /// </list>
 ///
+/// A project that does not exist, or that the user cannot see, is one they hold nothing in. With no signed-in user (a background
+/// job) <see cref="HasAsync"/> answers yes, as <see cref="IScopedPermissionDecider"/> requires.
+///
 /// Never writes: a tenant that has not edited its template follows the built-in defaults. One instance serves one request,
 /// so a project is worked out once per request however many checks it answers.
 /// </summary>
@@ -26,15 +29,25 @@ public sealed class ProjectPermissionResolver(
     ProjectScopedPermissions scoped,
     PermissionScopeMap scopes,
     ICurrentUserContext currentUser,
-    IProjectMembershipReader? membership = null) : IProjectPermissionResolver
+    IProjectMembershipReader? membership = null) : IScopedPermissionDecider
 {
     private readonly Dictionary<Guid, IReadOnlySet<string>> _held = [];
 
-    public async Task<bool> HasAsync(Guid projectId, string permission, CancellationToken cancellationToken) =>
-        scopes.Of(permission) == PermissionScope.Global
+    public PermissionScope Scope => PermissionScope.Project;
+
+    public async Task<bool> HasAsync(Guid projectId, string permission, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is null)
+        {
+            return true;
+        }
+
+        return scopes.Of(permission) == PermissionScope.Global
             ? currentUser.HasPermission(permission)
             : (await ListAsync(projectId, cancellationToken)).Contains(permission);
+    }
 
+    /// <summary>Every project-scoped permission the signed-in user holds in the project (for the UI to show or hide actions).</summary>
     public async Task<IReadOnlySet<string>> ListAsync(Guid projectId, CancellationToken cancellationToken)
     {
         if (!_held.TryGetValue(projectId, out var held))

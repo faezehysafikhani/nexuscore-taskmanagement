@@ -3,6 +3,7 @@ using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Domain;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Approvals;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.RiskManagement.Application;
@@ -17,13 +18,14 @@ public sealed class RiskResponseSubmissionService(
     IRiskService riskService,
     IRiskUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
-    IProjectOwnershipAuthorizer? ownership = null) : IRiskResponseSubmissionService
+    IProjectOwnershipAuthorizer? ownership = null,
+    IScopedPermissionAuthorizer? permissions = null) : IRiskResponseSubmissionService
 {
     public const string SubjectType = "RiskResponseStatus";
 
     public async Task<Result<IReadOnlyList<RiskResponseSubmissionDto>>> ListForProjectsAsync(ListRisksForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<RiskResponseSubmissionDto>>([]);
@@ -38,7 +40,7 @@ public sealed class RiskResponseSubmissionService(
         // An unknown risk has no reports; for a known one, the person must be allowed to see the project's risks.
         var risk = await riskRepository.GetByIdAsync(riskId, cancellationToken);
         if (risk is not null
-            && await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+            && await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<IReadOnlyList<RiskResponseSubmissionDto>>(notAllowed);
         }
@@ -60,7 +62,7 @@ public sealed class RiskResponseSubmissionService(
             return Result.Failure<RiskResponseSubmissionDto>(Error.NotFound("Risk not found."));
         }
 
-        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.SubmitResponse, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.SubmitResponse, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskResponseSubmissionDto>(notAllowed);
         }

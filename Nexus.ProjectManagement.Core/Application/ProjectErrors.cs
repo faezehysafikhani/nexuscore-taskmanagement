@@ -20,10 +20,6 @@ public static class ProjectErrors
     public static Error Forbidden { get; } = new("project.forbidden",
         "فقط مدیر یا مالک پروژه، یا کاربری با دسترسی مدیریت پروژه‌ها، می‌تواند این کار را انجام دهد.");
 
-    /// <summary>A project-scoped permission the person does not hold in this project (see <see cref="IProjectPermissionResolver"/>).</summary>
-    public static Error PermissionDenied { get; } = Error.Forbidden(
-        "در این پروژه دسترسی لازم برای این کار را ندارید.");
-
     public static Error CalendarNotFound { get; } = new("project.calendar_not_found",
         "تقویم کاری انتخاب‌شده پیدا نشد.");
 }

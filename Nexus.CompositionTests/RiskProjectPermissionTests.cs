@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.RiskManagement.Application;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
@@ -53,15 +52,15 @@ public sealed class RiskProjectPermissionTests
 
         public Fixture(bool withResolver = true, IApprovalRequester? responseApprovals = null)
         {
-            _roles = new ProgrammableProjectRoles(Tenant, ProjectA, ProjectB);
+            _roles = new ProgrammableProjectRoles();
             var authorizer = _roles.Authorizer(withResolver);
 
             ResponseReports = new RiskResponseSubmissionRepository(Db);
             Seed = new RiskService(new RiskRepository(Db), Db, new NotConfigured(), new RiskSettingsRepository(Db));
             SeedResponses = new RiskResponseSubmissionService(ResponseReports, new RiskRepository(Db), Seed, Db, new NotConfigured());
-            Risks = new RiskService(new RiskRepository(Db), Db, new NotConfigured(), new RiskSettingsRepository(Db), authorizer);
+            Risks = new RiskService(new RiskRepository(Db), Db, new NotConfigured(), new RiskSettingsRepository(Db), permissions: authorizer);
             Responses = new RiskResponseSubmissionService(
-                ResponseReports, new RiskRepository(Db), Risks, Db, responseApprovals ?? new NotConfigured(), authorizer);
+                ResponseReports, new RiskRepository(Db), Risks, Db, responseApprovals ?? new NotConfigured(), permissions: authorizer);
         }
 
         /// <summary>An approved risk in the project, put there without asking anyone.</summary>
@@ -123,7 +122,7 @@ public sealed class RiskProjectPermissionTests
 
         foreach (var (_, name, run) in Operations)
         {
-            Assert.True(ProjectErrors.PermissionDenied == await run(f, risk), $"{name} was not denied");
+            Assert.True(ProgrammableProjectRoles.Denied == await run(f, risk), $"{name} was not denied");
         }
 
         var unchanged = (await f.Seed.GetAsync(risk, default)).Value!;
@@ -146,11 +145,11 @@ public sealed class RiskProjectPermissionTests
                 var error = await run(f, risk);
                 if (needs == held)
                 {
-                    Assert.True(error != ProjectErrors.PermissionDenied, $"{name} was denied although {held} is held");
+                    Assert.True(error != ProgrammableProjectRoles.Denied, $"{name} was denied although {held} is held");
                 }
                 else
                 {
-                    Assert.True(error == ProjectErrors.PermissionDenied, $"{name} was not denied with only {held} held");
+                    Assert.True(error == ProgrammableProjectRoles.Denied, $"{name} was not denied with only {held} held");
                 }
             }
         }
@@ -163,8 +162,8 @@ public sealed class RiskProjectPermissionTests
         f.Allow = (project, _) => project == f.ProjectB.Id;
         var risk = await f.ApprovedRiskAsync(f.ProjectA);
 
-        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.GetAsync(risk, default)));
-        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.CreateAsync(
+        Assert.Equal(ProgrammableProjectRoles.Denied, ResultErrors.Of(await f.Risks.GetAsync(risk, default)));
+        Assert.Equal(ProgrammableProjectRoles.Denied, ResultErrors.Of(await f.Risks.CreateAsync(
             new CreateRiskRequest(Tenant, f.ProjectA.Id, "New risk", 2, 2, 2, null, null), default)));
         Assert.True((await f.Risks.CreateAsync(new CreateRiskRequest(Tenant, f.ProjectB.Id, "New risk", 2, 2, 2, null, null), default)).IsSuccess);
     }
@@ -216,7 +215,7 @@ public sealed class RiskProjectPermissionTests
         Assert.True(report.IsSuccess);
         Assert.Equal(RiskResponseStatus.InProgress, await f.ResponseStatusOfAsync(risk));
         // Reporting is not editing: the same person still cannot change the status directly.
-        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(
+        Assert.Equal(ProgrammableProjectRoles.Denied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(
             risk, new ChangeRiskResponseStatusRequest(RiskResponseStatus.Completed), default)));
     }
 
@@ -246,7 +245,7 @@ public sealed class RiskProjectPermissionTests
         var risk = await f.ApprovedRiskAsync(f.ProjectA);
         var inProgress = new ChangeRiskResponseStatusRequest(RiskResponseStatus.InProgress);
 
-        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(risk, inProgress, default)));
+        Assert.Equal(ProgrammableProjectRoles.Denied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(risk, inProgress, default)));
         Assert.Null(ResultErrors.Of(await f.Risks.ApplyVerifiedResponseStatusAsync(risk, inProgress, default)));
         Assert.Equal(RiskResponseStatus.InProgress, await f.ResponseStatusOfAsync(risk));
     }
@@ -272,7 +271,7 @@ public sealed class RiskProjectPermissionTests
 
         foreach (var (_, name, run) in Operations)
         {
-            Assert.True(await run(f, risk) != ProjectErrors.PermissionDenied, $"{name} was denied with no resolver installed");
+            Assert.True(await run(f, risk) != ProgrammableProjectRoles.Denied, $"{name} was denied with no resolver installed");
         }
 
         var both = new ListRisksForProjectsRequest([f.ProjectA.Id, f.ProjectB.Id]);

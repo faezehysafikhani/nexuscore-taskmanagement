@@ -139,6 +139,32 @@ public sealed class ProjectRoleAccessTests
     }
 
     [Fact]
+    public async Task AsTheProjectDecider_AnUnknownProjectIsRefused_AndABackgroundJobIsAllowed()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+
+        Assert.Equal(PermissionScope.Project, As(db, project, Manager).Resolver.Scope);
+        Assert.False(await As(db, project, Admin, [ProjectPermissions.ManageAll]).Resolver.HasAsync(Guid.NewGuid(), RisksView, default));
+        Assert.True(await AsBackgroundJob(db, project).HasAsync(project.Id, RisksEdit, default));
+    }
+
+    private static ProjectPermissionResolver AsBackgroundJob(ProjectAccessDbContext db, Project project)
+    {
+        var catalogs = new[] { Declared };
+        return new ProjectPermissionResolver(new FakeProjects(project), new ProjectAccessRepository(db), new ProjectScopedPermissions(catalogs),
+            new PermissionScopeMap(catalogs), new NoUser(), new Team(project.Id));
+    }
+
+    private sealed class NoUser : ICurrentUserContext
+    {
+        public Guid? UserId => null;
+        public Guid? TenantId => null;
+        public string? Email => null;
+        public string? IpAddress => null;
+    }
+
+    [Fact]
     public async Task AUserOfAnotherTenant_HoldsNothing_EvenAsTheProjectsManager()
     {
         using var db = NewDatabase();
@@ -431,7 +457,7 @@ public sealed class ProjectRoleAccessTests
         services.AddProjectAccess(configuration);
         services.AddProjectAccessInfrastructure(configuration);
 
-        Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IProjectPermissionResolver)));
+        Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IScopedPermissionDecider)));
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IPermissionCatalog)));
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(IProjectAccessRepository)));
         Assert.Equal(registered, services.Any(d => d.ServiceType == typeof(ProjectAccessDbContext)));

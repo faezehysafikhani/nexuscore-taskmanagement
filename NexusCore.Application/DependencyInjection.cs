@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddSingleton<IPermissionCatalog, IdentityPermissionCatalog>();
         services.EnsureActivePermissionScopes();
         services.AddSingleton<PermissionScopeMap>();
+        services.AddScoped<IScopedPermissionAuthorizer, ScopedPermissionAuthorizer>();
         return services;
     }
 }

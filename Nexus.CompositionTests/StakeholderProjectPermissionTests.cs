@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.StakeholderManagement.Application;
 using Nexus.ProjectManagement.StakeholderManagement.Application.Dtos;
@@ -44,9 +43,9 @@ public sealed class StakeholderProjectPermissionTests
 
         public Fixture(bool withResolver = true)
         {
-            _roles = new ProgrammableProjectRoles(Tenant, ProjectA, ProjectB);
+            _roles = new ProgrammableProjectRoles();
             Seed = new StakeholderService(new StakeholderRepository(Db), Db, new NotConfigured(), new StakeholderSettingsRepository(Db));
-            Stakeholders = new StakeholderService(new StakeholderRepository(Db), Db, new NotConfigured(), new StakeholderSettingsRepository(Db), _roles.Authorizer(withResolver));
+            Stakeholders = new StakeholderService(new StakeholderRepository(Db), Db, new NotConfigured(), new StakeholderSettingsRepository(Db), permissions: _roles.Authorizer(withResolver));
         }
 
         public async Task<Guid> StakeholderAsync(Project project, string name = "Supplier")
@@ -90,7 +89,7 @@ public sealed class StakeholderProjectPermissionTests
 
         foreach (var (_, name, run) in Operations)
         {
-            Assert.True(ProjectErrors.PermissionDenied == await run(f, id), $"{name} was not denied");
+            Assert.True(ProgrammableProjectRoles.Denied == await run(f, id), $"{name} was not denied");
         }
 
         Assert.Equal(1, await f.Db.Set<Stakeholder>().CountAsync());
@@ -111,11 +110,11 @@ public sealed class StakeholderProjectPermissionTests
                 var error = await run(f, id);
                 if (needs == held)
                 {
-                    Assert.True(error != ProjectErrors.PermissionDenied, $"{name} was denied although {held} is held");
+                    Assert.True(error != ProgrammableProjectRoles.Denied, $"{name} was denied although {held} is held");
                 }
                 else
                 {
-                    Assert.True(error == ProjectErrors.PermissionDenied, $"{name} was not denied with only {held} held");
+                    Assert.True(error == ProgrammableProjectRoles.Denied, $"{name} was not denied with only {held} held");
                 }
             }
         }
@@ -128,7 +127,7 @@ public sealed class StakeholderProjectPermissionTests
         f.Allow = (project, _) => project == f.ProjectB.Id;
         var id = await f.StakeholderAsync(f.ProjectA);
 
-        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Stakeholders.GetAsync(id, default)));
+        Assert.Equal(ProgrammableProjectRoles.Denied, ResultErrors.Of(await f.Stakeholders.GetAsync(id, default)));
         Assert.True((await f.Stakeholders.CreateAsync(NewStakeholder(f.ProjectB.Id, "Elsewhere"), default)).IsSuccess);
     }
 
@@ -156,7 +155,7 @@ public sealed class StakeholderProjectPermissionTests
 
         foreach (var (_, name, run) in Operations)
         {
-            Assert.True(await run(f, id) != ProjectErrors.PermissionDenied, $"{name} was denied with no resolver installed");
+            Assert.True(await run(f, id) != ProgrammableProjectRoles.Denied, $"{name} was denied with no resolver installed");
         }
     }
 }

@@ -19,7 +19,7 @@ public sealed class ProjectAccessService(
     IProjectAccessUnitOfWork unitOfWork,
     IProjectRepository projects,
     ProjectScopedPermissions scoped,
-    IProjectPermissionResolver resolver,
+    ProjectPermissionResolver resolver,
     ICurrentUserContext currentUser) : IProjectAccessService
 {
     public async Task<Result<ProjectAccessTemplatesDto>> GetTemplatesAsync(CancellationToken cancellationToken)

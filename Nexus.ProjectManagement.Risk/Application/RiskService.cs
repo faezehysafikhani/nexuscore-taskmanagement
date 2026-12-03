@@ -4,6 +4,7 @@ using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
 using Nexus.ProjectManagement.RiskManagement.Domain;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Approvals;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.RiskManagement.Application;
@@ -18,7 +19,8 @@ public sealed class RiskService(
     IRiskUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
     IRiskSettingsRepository? settingsRepository = null,
-    IProjectOwnershipAuthorizer? ownership = null) : IRiskService
+    IProjectOwnershipAuthorizer? ownership = null,
+    IScopedPermissionAuthorizer? permissions = null) : IRiskService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -26,7 +28,7 @@ public sealed class RiskService(
 
     public async Task<Result<IReadOnlyList<RiskDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<IReadOnlyList<RiskDto>>(notAllowed);
         }
@@ -39,7 +41,7 @@ public sealed class RiskService(
     public async Task<Result<IReadOnlyList<RiskDto>>> ListForProjectsAsync(ListRisksForProjectsRequest request, CancellationToken cancellationToken)
     {
         // Only the projects whose risks the person may see; the others are left out rather than failing the list.
-        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<RiskDto>>([]);
@@ -52,7 +54,7 @@ public sealed class RiskService(
 
     public async Task<Result<RiskMatrixDto>> GetMatrixAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskMatrixDto>(notAllowed);
         }
@@ -78,7 +80,7 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
         }
 
-        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
         }
@@ -88,7 +90,7 @@ public sealed class RiskService(
 
     public async Task<Result<RiskDto>> CreateAsync(CreateRiskRequest request, CancellationToken cancellationToken)
     {
-        if (await ownership.RequirePermissionAsync(request.ProjectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, RiskPermissions.Create, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
         }
@@ -126,7 +128,7 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
         }
 
-        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
         }
@@ -167,7 +169,7 @@ public sealed class RiskService(
             return Result.Failure(Error.NotFound("Risk not found."));
         }
 
-        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Delete, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Delete, cancellationToken) is { } notAllowed)
         {
             return Result.Failure(notAllowed);
         }
@@ -197,7 +199,7 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(Error.NotFound("Risk not found."));
         }
 
-        if (await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Submit, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
         }
@@ -245,7 +247,7 @@ public sealed class RiskService(
         }
 
         if (askPermission
-            && await ownership.RequirePermissionAsync(risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+            && await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
         }
@@ -274,7 +276,7 @@ public sealed class RiskService(
 
     public async Task<Result<RiskSettingsDto>> GetSettingsAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        if (await ownership.RequirePermissionAsync(projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, RiskPermissions.View, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskSettingsDto>(notAllowed);
         }
@@ -285,14 +287,14 @@ public sealed class RiskService(
 
     public async Task<Result<IReadOnlyList<RiskSettingsDto>>> GetSettingsForProjectsAsync(RiskSettingsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), RiskPermissions.View, cancellationToken)).ToList();
         var stored = await SettingsForAsync(ids, cancellationToken);
         return Result.Success<IReadOnlyList<RiskSettingsDto>>(ids.Select(id => SettingsDtoOf(id, stored.GetValueOrDefault(id))).ToList());
     }
 
     public async Task<Result<RiskSettingsDto>> SaveSettingsAsync(SaveRiskSettingsRequest request, CancellationToken cancellationToken)
     {
-        if (await ownership.RequirePermissionAsync(request.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskSettingsDto>(notAllowed);
         }
