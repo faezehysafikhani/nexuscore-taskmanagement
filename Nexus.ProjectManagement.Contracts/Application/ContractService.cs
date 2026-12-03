@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Contracts.Permissions;
 using Nexus.ProjectManagement.Contracts.Application.Dtos;
 using Nexus.ProjectManagement.Contracts.Domain;
 using NexusCore.Application.Approvals;
@@ -128,7 +129,7 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> CreateAsync(CreateContractRequest request, CancellationToken cancellationToken)
     {
-        if (await access.ManageAsync(request.ProjectId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageAsync(request.ProjectId, ContractAccessArea.Contract, ContractPermissions.Create, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractDto>(denied);
         }
@@ -156,7 +157,7 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> UpdateAsync(Guid id, UpdateContractRequest request, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, ContractPermissions.Edit, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractDto>(denied);
         }
@@ -204,7 +205,7 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> ChangeStatusAsync(Guid id, ChangeContractStatusRequest request, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, ContractPermissions.Edit, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractDto>(denied);
         }
@@ -233,7 +234,7 @@ public sealed class ContractService(
 
     public async Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, ContractPermissions.Delete, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -268,7 +269,7 @@ public sealed class ContractService(
 
     public async Task<Result<ContractDto>> SubmitForApprovalAsync(Guid id, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(id, ContractAccessArea.Contract, ContractPermissions.Submit, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractDto>(denied);
         }

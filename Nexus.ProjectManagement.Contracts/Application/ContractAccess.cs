@@ -1,3 +1,5 @@
+using Nexus.ProjectManagement.Contracts.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Contracts.Application;
@@ -34,29 +36,64 @@ public sealed class ContractsOptions
     public bool EnforceProgressLimit { get; set; }
 }
 
-/// <summary>Asks the access policy on behalf of the contract services; does nothing while the rule is off.</summary>
-public sealed class ContractAccessGuard(IContractRepository repository, IContractAccessPolicy? policy = null, ContractsOptions? options = null)
+/// <summary>
+/// The one place the contract services ask "may this user see / change this part of the project?". It has two modes:
+/// <list type="bullet">
+/// <item>Project roles (the host activated <see cref="PermissionScope.Project"/>): the answer is the project-scoped permission the
+/// operation needs (<paramref name="permissions"/>). The old access matrix stands down - project roles replace it, and keeping both
+/// would make two answers to one question. Invoices keep their own view permission (<see cref="ContractPermissions.ViewInvoices"/>),
+/// so "may see the contracts but not the invoices" is still possible, as the matrix allowed.</item>
+/// <item>Otherwise the old behaviour, unchanged: the access matrix when <see cref="ContractsOptions.EnforceAccessMatrix"/> is on and a
+/// policy is registered, else open (the endpoint's global permission already decided).</item>
+/// </list>
+/// </summary>
+public sealed class ContractAccessGuard(
+    IContractRepository repository,
+    IContractAccessPolicy? policy = null,
+    ContractsOptions? options = null,
+    IScopedPermissionAuthorizer? permissions = null,
+    ActivePermissionScopes? scopes = null)
 {
     public static readonly Error Denied = Error.Forbidden("دسترسی شما به این بخش از پروژه در تنظیمات پروژه محدود شده است.");
 
-    private bool Active => options?.EnforceAccessMatrix == true && policy is not null;
+    private bool ProjectRoles => scopes?.IsActive(PermissionScope.Project) == true;
 
-    /// <summary>Whether the user may see the area of a project; true while the rule is off.</summary>
+    private bool MatrixActive => !ProjectRoles && options?.EnforceAccessMatrix == true && policy is not null;
+
+    private static string ViewPermission(ContractAccessArea area) =>
+        area == ContractAccessArea.Invoice ? ContractPermissions.ViewInvoices : ContractPermissions.View;
+
+    /// <summary>Whether the user may see the area of a project.</summary>
     public async Task<bool> CanViewAsync(Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
-        !Active || await policy!.CanViewAsync(projectId, area, cancellationToken);
+        await CheckViewAsync(projectId, area, cancellationToken) is null;
 
-    /// <summary>Null when the user may see the area of the project (or the rule is off), else <see cref="Denied"/>.</summary>
-    public async Task<Error?> CheckViewAsync(Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
-        await CanViewAsync(projectId, area, cancellationToken) ? null : Denied;
+    /// <summary>Null when the user may see the area of the project, else the reason.</summary>
+    public async Task<Error?> CheckViewAsync(Guid projectId, ContractAccessArea area, CancellationToken cancellationToken)
+    {
+        if (ProjectRoles)
+        {
+            return await permissions.RequireAsync(PermissionScope.Project, projectId, ViewPermission(area), cancellationToken);
+        }
 
-    /// <summary>Null when the user may change the area of the project (or the rule is off), else <see cref="Denied"/>.</summary>
-    public async Task<Error?> CheckManageAsync(Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
-        !Active || await policy!.CanManageAsync(projectId, area, cancellationToken) ? null : Denied;
+        return !MatrixActive || await policy!.CanViewAsync(projectId, area, cancellationToken) ? null : Denied;
+    }
 
-    /// <summary>Like <see cref="CheckViewAsync"/>, for the project of a contract. A contract that does not exist passes: the service answers "not found" itself.</summary>
+    /// <summary>Null when the user may do the operation that needs <paramref name="permission"/> on the area of the project, else the reason.</summary>
+    public async Task<Error?> CheckManageAsync(Guid projectId, ContractAccessArea area, string permission, CancellationToken cancellationToken)
+    {
+        if (ProjectRoles)
+        {
+            return await permissions.RequireAsync(PermissionScope.Project, projectId, permission, cancellationToken);
+        }
+
+        return !MatrixActive || await policy!.CanManageAsync(projectId, area, cancellationToken) ? null : Denied;
+    }
+
+    /// <summary>Like <see cref="CheckViewAsync"/>, for the project of a contract. A contract that does not exist passes: the service
+    /// answers "not found" itself and does nothing, so nothing is shown or changed.</summary>
     public async Task<Error?> CheckViewOfContractAsync(Guid contractId, ContractAccessArea area, CancellationToken cancellationToken)
     {
-        if (!Active)
+        if (!ProjectRoles && !MatrixActive)
         {
             return null;
         }
@@ -66,15 +103,15 @@ public sealed class ContractAccessGuard(IContractRepository repository, IContrac
     }
 
     /// <summary>Like <see cref="CheckManageAsync"/>, for the project of a contract (a missing contract passes, as above).</summary>
-    public async Task<Error?> CheckManageOfContractAsync(Guid contractId, ContractAccessArea area, CancellationToken cancellationToken)
+    public async Task<Error?> CheckManageOfContractAsync(Guid contractId, ContractAccessArea area, string permission, CancellationToken cancellationToken)
     {
-        if (!Active)
+        if (!ProjectRoles && !MatrixActive)
         {
             return null;
         }
 
         var contract = await repository.GetContractAsync(contractId, cancellationToken);
-        return contract is null ? null : await CheckManageAsync(contract.ProjectId, area, cancellationToken);
+        return contract is null ? null : await CheckManageAsync(contract.ProjectId, area, permission, cancellationToken);
     }
 }
 
@@ -84,14 +121,14 @@ public static class ContractAccessGuardExtensions
     public static Task<Error?> ViewAsync(this ContractAccessGuard? guard, Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
         guard is null ? Task.FromResult<Error?>(null) : guard.CheckViewAsync(projectId, area, cancellationToken);
 
-    public static Task<Error?> ManageAsync(this ContractAccessGuard? guard, Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
-        guard is null ? Task.FromResult<Error?>(null) : guard.CheckManageAsync(projectId, area, cancellationToken);
+    public static Task<Error?> ManageAsync(this ContractAccessGuard? guard, Guid projectId, ContractAccessArea area, string permission, CancellationToken cancellationToken) =>
+        guard is null ? Task.FromResult<Error?>(null) : guard.CheckManageAsync(projectId, area, permission, cancellationToken);
 
     public static Task<Error?> ViewOfContractAsync(this ContractAccessGuard? guard, Guid contractId, ContractAccessArea area, CancellationToken cancellationToken) =>
         guard is null ? Task.FromResult<Error?>(null) : guard.CheckViewOfContractAsync(contractId, area, cancellationToken);
 
-    public static Task<Error?> ManageOfContractAsync(this ContractAccessGuard? guard, Guid contractId, ContractAccessArea area, CancellationToken cancellationToken) =>
-        guard is null ? Task.FromResult<Error?>(null) : guard.CheckManageOfContractAsync(contractId, area, cancellationToken);
+    public static Task<Error?> ManageOfContractAsync(this ContractAccessGuard? guard, Guid contractId, ContractAccessArea area, string permission, CancellationToken cancellationToken) =>
+        guard is null ? Task.FromResult<Error?>(null) : guard.CheckManageOfContractAsync(contractId, area, permission, cancellationToken);
 
     public static async Task<bool> MayViewAsync(this ContractAccessGuard? guard, Guid projectId, ContractAccessArea area, CancellationToken cancellationToken) =>
         guard is null || await guard.CanViewAsync(projectId, area, cancellationToken);

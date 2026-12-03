@@ -20,6 +20,9 @@ using Nexus.Integrations.ProjectAccess.Infrastructure;
 using Nexus.Integrations.ProjectAccess.Permissions;
 using Nexus.Integrations.ProjectVisibility.Application;
 using Nexus.ProjectManagement.Agile;
+using Nexus.ProjectManagement.Contracts;
+using Nexus.ProjectManagement.Contracts.Endpoints;
+using Nexus.ProjectManagement.Contracts.Infrastructure;
 using Nexus.ProjectManagement.Agile.Endpoints;
 using Nexus.ProjectManagement.Agile.Infrastructure;
 using Nexus.ProjectManagement.Core;
@@ -141,6 +144,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddWaterfallPlanningInfrastructure(configuration);
         builder.Services.AddAgilePlanning();
         builder.Services.AddAgilePlanningInfrastructure(configuration);
+        builder.Services.AddContractManagement();
+        builder.Services.AddContractManagementInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -156,6 +161,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<ProjectHistoryDbContext>(builder.Services, withInterceptors: false);
         UseInMemory<WaterfallDbContext>(builder.Services);
         UseInMemory<AgileDbContext>(builder.Services);
+        UseInMemory<ContractsDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -192,6 +198,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapTeamEndpoints();
         _app.MapWaterfallEndpoints();
         _app.MapAgileTaskEndpoints();
+        _app.MapContractEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -574,6 +581,11 @@ public static class ProjectScopedModules
             [Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.View, Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Create,
              Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Edit, Nexus.ProjectManagement.Agile.Permissions.AgilePermissions.Delete],
             AgileHttpTests.KnownRoutes),
+        new("Contracts", "/api/project-management/contracts",
+            [Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.View, Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.Create,
+             Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.Edit, Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.Delete,
+             Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.ViewInvoices],
+            ContractHttpTests.KnownRoutes),
     ];
 
     /// <summary>Every module decided per project, with or without items to create.</summary>

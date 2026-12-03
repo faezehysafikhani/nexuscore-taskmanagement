@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Contracts.Permissions;
 using Nexus.ProjectManagement.Contracts.Application.Dtos;
 using Nexus.ProjectManagement.Contracts.Domain;
 using NexusCore.Application.Approvals;
@@ -31,7 +32,7 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> CreateAsync(Guid contractId, CreateContractAddendumRequest request, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, ContractPermissions.ManageAddenda, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractAddendumDto>(denied);
         }
@@ -62,7 +63,7 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> UpdateAsync(Guid contractId, Guid addendumId, UpdateContractAddendumRequest request, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, ContractPermissions.ManageAddenda, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractAddendumDto>(denied);
         }
@@ -96,7 +97,7 @@ public sealed class ContractAddendumService(
 
     public async Task<Result> DeleteAsync(Guid contractId, Guid addendumId, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, ContractPermissions.ManageAddenda, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -119,7 +120,7 @@ public sealed class ContractAddendumService(
 
     public async Task<Result<ContractAddendumDto>> SubmitForApprovalAsync(Guid contractId, Guid addendumId, CancellationToken cancellationToken)
     {
-        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, cancellationToken) is { } denied)
+        if (await access.ManageOfContractAsync(contractId, ContractAccessArea.Contract, ContractPermissions.Submit, cancellationToken) is { } denied)
         {
             return Result.Failure<ContractAddendumDto>(denied);
         }
