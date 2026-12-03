@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Endpoints;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -199,6 +200,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapWaterfallEndpoints();
         _app.MapAgileTaskEndpoints();
         _app.MapContractEndpoints();
+        _app.MapProjectEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -586,6 +588,10 @@ public static class ProjectScopedModules
              Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.Edit, Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.Delete,
              Nexus.ProjectManagement.Contracts.Permissions.ContractPermissions.ViewInvoices],
             ContractHttpTests.KnownRoutes),
+        // The project itself: only edit, send and archive are decided per project; the rest of its routes are listed so a new one cannot slip in unchecked.
+        new("Projects", "/api/project-management/projects",
+            [ProjectPermissions.Edit, ProjectPermissions.Delete],
+            ProjectCoreHttpTests.KnownRoutes),
     ];
 
     /// <summary>Every module decided per project, with or without items to create.</summary>

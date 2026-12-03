@@ -3,6 +3,8 @@ using NexusCore.Application.Identity.Interfaces;
 using Nexus.ProjectManagement.Core.Application.Dtos;
 using Nexus.ProjectManagement.Core.Domain;
 using NexusCore.Application.Approvals;
+using NexusCore.Application.Identity.Permissions;
+using Nexus.ProjectManagement.Core.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Core.Application;
@@ -18,7 +20,9 @@ public sealed class ProjectService(
     IUserReachScope? reachScope = null,
     ICurrentUserContext? currentUser = null,
     IApprovalTracker? approvalTracker = null,
-    IProjectCalendarLookup? calendarLookup = null) : IProjectService
+    IProjectCalendarLookup? calendarLookup = null,
+    IScopedPermissionAuthorizer? permissions = null,
+    ActivePermissionScopes? scopes = null) : IProjectService
 {
     /// <summary>The charter's approval: scoped to the project, so a chain set for this project wins over the general one.</summary>
     private static ApprovalSubject SubjectOf(Project project) =>
@@ -245,7 +249,7 @@ public sealed class ProjectService(
             return Result.Failure<ProjectDto>(Error.NotFound("Project not found."));
         }
 
-        if (CheckCanManage(project) is { } forbidden)
+        if (await CheckCanManageAsync(project, ProjectPermissions.Edit, cancellationToken) is { } forbidden)
         {
             return Result.Failure<ProjectDto>(forbidden);
         }
@@ -318,6 +322,11 @@ public sealed class ProjectService(
             return Result.Failure(Error.NotFound("Project not found."));
         }
 
+        if (await CheckCanManageAsync(project, ProjectPermissions.Delete, cancellationToken) is { } forbidden)
+        {
+            return Result.Failure(forbidden);
+        }
+
         project.Archive();
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success();
@@ -331,7 +340,7 @@ public sealed class ProjectService(
             return Result.Failure<ProjectDto>(Error.NotFound("Project not found."));
         }
 
-        if (CheckCanManage(project) is { } forbidden)
+        if (await CheckCanManageAsync(project, ProjectPermissions.Edit, cancellationToken) is { } forbidden)
         {
             return Result.Failure<ProjectDto>(forbidden);
         }
@@ -400,7 +409,7 @@ public sealed class ProjectService(
             return Result.Failure<ProjectDto>(Error.NotFound("Project not found."));
         }
 
-        if (CheckCanManage(project) is { } forbidden)
+        if (await CheckCanManageAsync(project, ProjectPermissions.Submit, cancellationToken) is { } forbidden)
         {
             return Result.Failure<ProjectDto>(forbidden);
         }
@@ -492,8 +501,15 @@ public sealed class ProjectService(
     /// M7: editing, sending and moving a project is for its manager or owner, or for someone holding Projects.ManageAll (what the
     /// screens show with isPMOrOwnerOrAdmin). With no signed-in user (a background job) nothing is restricted.
     /// </summary>
-    private Error? CheckCanManage(Project project)
+    private async Task<Error?> CheckCanManageAsync(Project project, string permission, CancellationToken cancellationToken)
     {
+        // With project roles on, the person's roles in this project decide (the manager and owner hold their roles' permissions, the
+        // administrator is exempt); the manager/owner rule below is what those roles replace.
+        if (scopes?.IsActive(PermissionScope.Project) == true)
+        {
+            return await permissions.RequireAsync(PermissionScope.Project, project.Id, permission, cancellationToken);
+        }
+
         if (currentUser?.UserId is not { } userId)
         {
             return null;

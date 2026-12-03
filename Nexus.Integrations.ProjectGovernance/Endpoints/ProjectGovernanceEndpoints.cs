@@ -1,3 +1,5 @@
+using NexusCore.SharedKernel.Results;
+using NexusCore.Application.Identity.Permissions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -29,8 +31,21 @@ public static class ProjectGovernanceEndpoints
         group.MapGet("/projects/{projectId:guid}/settings", async (Guid projectId, ICurrentUserContext currentUser, IGovernanceSettingsService service, CancellationToken cancellationToken) =>
             currentUser.TenantId is null ? Results.Unauthorized() : (await service.GetProjectAsync(currentUser.TenantId.Value, projectId, cancellationToken)).ToApiResult());
 
-        group.MapPut("/projects/{projectId:guid}/settings", async (Guid projectId, SaveProjectGovernanceSettingsRequest request, ICurrentUserContext currentUser, IGovernanceSettingsService service, CancellationToken cancellationToken) =>
-                currentUser.TenantId is null ? Results.Unauthorized() : (await service.SaveProjectAsync(currentUser.TenantId.Value, projectId, request, cancellationToken)).ToApiResult())
+        group.MapPut("/projects/{projectId:guid}/settings", async (Guid projectId, SaveProjectGovernanceSettingsRequest request, ICurrentUserContext currentUser, IGovernanceSettingsService service, IScopedPermissionAuthorizer permissions, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                // Editing a project's settings is editing the project: decided by the person's roles in it where project roles are on.
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, ProjectPermissions.Edit, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
+                return (await service.SaveProjectAsync(currentUser.TenantId.Value, projectId, request, cancellationToken)).ToApiResult();
+            })
             .RequireAuthorization(ProjectPermissions.Edit);
 
         return app;
