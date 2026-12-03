@@ -223,7 +223,7 @@ HasAsync(user, projectId, permission):
 ### قاعده‌ی مهاجرت یک ماژول
 یک ماژول **همزمان** این سه کار را می‌کند و تا همه‌شان کامل نشده دسترسی‌هایش را `Project` اعلام نمی‌کند:
 1. هر دسترسی‌اش را در کاتالوگ با `PermissionScope.Project` اعلام می‌کند.
-2. سرویس‌هایش پیش از هر عملیات `ownership.RequirePermissionAsync(projectId, <دسترسی>)` را صدا می‌زنند. فهرست‌های چندپروژه‌ای با `FilterPermittedAsync` فقط پروژه‌های مجاز را نگه می‌دارند.
+2. سرویس‌هایش پیش از هر عملیات `permissions.RequireAsync(PermissionScope.Project, projectId, <دسترسی>)` را صدا می‌زنند (`IScopedPermissionAuthorizer` از `NexusCore.Application`، به‌صورت پارامتر اختیاری). فهرست‌های چندپروژه‌ای با `FilterAsync` فقط پروژه‌های مجاز را نگه می‌دارند.
 3. تست جدول‌محورِ «هر عملیات دقیقاً دسترسی خودش را می‌خواهد» و «بدون دسترسی همه‌چیز رد می‌شود» (نمونه: `RiskProjectPermissionTests`).
 
 ### تغییرهای عمومی در هسته (مستقل از Risk)
@@ -249,3 +249,23 @@ HasAsync(user, projectId, permission):
 - فهرست‌های چندپروژه‌ای resolver را برای هر پروژه جدا صدا می‌زنند (چند پرس‌وجو برای هر پروژه). برای داشبوردی با ده‌ها پروژه باید بعداً یک API دسته‌ای اضافه شود.
 - هاست تست با EF InMemory کار می‌کند، پس رفتار SQL Server (شاخص‌های یکتا، حذف آبشاری) پوشش داده نشده است.
 - ماژول‌های دیگر هنوز `Global` هستند و بی‌تغییر کار می‌کنند.
+
+
+## ۱۳. اصلاح معماری: نقطه‌ی بررسی به NexusCore.Application رفت (انجام‌شده)
+
+**مشکل:** در فاز ۲ بررسی پروژه‌ای روی `IProjectOwnershipAuthorizer` در `Nexus.ProjectManagement.Core` گذاشته شده بود. ولی Team، Deliverables، Kpi، Actions، History و Delegation عمداً به Core وابسته نیستند و `ArchitectureDependencyTests` این را اجبار می‌کند. پس این ماژول‌ها نمی‌توانستند از آن استفاده کنند.
+
+**اصلاح:**
+- `IScopedPermissionAuthorizer` و `IScopedPermissionDecider` در `NexusCore.Application/Identity/Permissions/ScopedPermissions.cs`. ماژول می‌پرسد «کاربر در این آیتمِ این محدوده این دسترسی را دارد؟». authorizer از decider ثبت‌شده برای آن محدوده می‌پرسد و اگر decider نباشد اجازه می‌دهد (هاست بدون نقش‌های پروژه بی‌تغییر است).
+- `ProjectAccess` resolver خودش را به‌عنوان decider محدوده‌ی `Project` ثبت می‌کند. پروژه‌ی ناموجود یا نامرئی را رد می‌کند (بسته در خطا) و کار پس‌زمینه را (بدون کاربر واردشده) مجاز می‌داند.
+- `IProjectPermissionResolver`، `CheckPermissionAsync`، `FilterPermittedAsync` و `ProjectErrors.PermissionDenied` حذف شدند. **`Nexus.ProjectManagement.Core` دقیقاً به حالت `Pm-Comp-1405-09-09` برگشت** و این کار دیگر به ماژول Core (حسین) دست نمی‌زند.
+- خطای رد: `ScopedPermissionErrors.Denied(PermissionScope.Project)` (۴۰۳، «در این پروژه دسترسی لازم برای این کار را ندارید.»).
+
+## ۱۴. Deliverables و Kpi (انجام‌شده)
+
+- هر دو بدون وابستگی به Core و از طریق `IScopedPermissionAuthorizer` مهاجرت داده شدند. Deliverables ۵ عملیات دارد (فهرست، جزئیات، ایجاد، ویرایش، تغییر وضعیت) و Kpi هم ۵ عملیات (فهرست، جزئیات، ایجاد، ویرایش، حذف).
+- **Deliverables:** دسترسی `Deliverables.Delete` تعریف شده ولی هیچ مسیر حذفی وجود ندارد. آن هم `Project` اعلام شد تا مسیری که بعداً اضافه شود مثل بقیه تصمیم‌گیری شود.
+- **Kpi، اصلاح یکپارچگی:** ایجاد KPI بررسی نمی‌کرد که تحویل‌دادنی متعلق به همان پروژه باشد. چون دسترسی روی پروژه‌ی درخواست پرسیده می‌شود، کسی با اجازه‌ی ایجاد در پروژه‌ی «الف» می‌توانست KPI را به تحویل‌دادنیِ پروژه‌ی «ب» (حتی نامرئی) وصل کند. اکنون رد می‌شود (`validation.error`).
+- جدول تست HTTP (`ProjectScopedModules`) حالا مسیرهای اختیاری هر ماژول را می‌شناسد (`ProjectModuleRoutes`) و برای هر ماژول همه‌ی مسیرهایش را می‌سنجد: مدیر بدون دسترسی سازمانی همه را می‌تواند، عضو فقط GET، بیرونی و دارنده‌ی ادعای سراسری روی همه ۴۰۳ می‌گیرند.
+
+**وضعیت مهاجرت:** Risk، Stakeholder، Deliverables و Kpi انجام شده‌اند. بقیه‌ی ماژول‌ها مالک دارند (حسین یا نیما) و طبق صفحه‌ی هماهنگی بعد از کار خودشان انجام می‌شوند: Documents، Contracts، DelayReason، Waterfall، Agile، Team، Progress، History، Delegation، و `Projects.Edit/Submit/Delete` در Core.

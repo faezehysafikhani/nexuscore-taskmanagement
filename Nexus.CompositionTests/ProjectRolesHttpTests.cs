@@ -24,6 +24,16 @@ using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.Core.Infrastructure;
 using Nexus.ProjectManagement.Core.Permissions;
+using Nexus.ProjectManagement.Deliverables;
+using Nexus.ProjectManagement.Deliverables.Application;
+using Nexus.ProjectManagement.Deliverables.Domain;
+using Nexus.ProjectManagement.Deliverables.Endpoints;
+using Nexus.ProjectManagement.Deliverables.Infrastructure;
+using Nexus.ProjectManagement.Deliverables.Permissions;
+using Nexus.ProjectManagement.Kpi;
+using Nexus.ProjectManagement.Kpi.Endpoints;
+using Nexus.ProjectManagement.Kpi.Infrastructure;
+using Nexus.ProjectManagement.Kpi.Permissions;
 using Nexus.ProjectManagement.RiskManagement;
 using Nexus.ProjectManagement.RiskManagement.Endpoints;
 using Nexus.ProjectManagement.RiskManagement.Infrastructure;
@@ -89,6 +99,10 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddRiskManagementInfrastructure(configuration);
         builder.Services.AddStakeholderManagement();
         builder.Services.AddStakeholderManagementInfrastructure(configuration);
+        builder.Services.AddProjectDeliverables();
+        builder.Services.AddProjectDeliverablesInfrastructure(configuration);
+        builder.Services.AddProjectKpi();
+        builder.Services.AddProjectKpiInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -97,6 +111,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<TeamDbContext>(builder.Services);
         UseInMemory<RiskManagementDbContext>(builder.Services);
         UseInMemory<StakeholderManagementDbContext>(builder.Services);
+        UseInMemory<DeliverablesDbContext>(builder.Services);
+        UseInMemory<KpiDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -125,6 +141,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.UseAuthorization();
         _app.MapRiskEndpoints();
         _app.MapStakeholderEndpoints();
+        _app.MapDeliverableEndpoints();
+        _app.MapKpiEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -217,6 +235,16 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         return project.Id;
     }
 
+    /// <summary>A deliverable of the project, put there without asking anyone (a KPI needs one of its own project).</summary>
+    public async Task<Guid> DeliverableAsync(Guid tenant, Guid project)
+    {
+        using var scope = _app.Services.CreateScope();
+        var deliverable = new Deliverable(Guid.NewGuid(), tenant, project, "Design document");
+        await scope.ServiceProvider.GetRequiredService<IDeliverableRepository>().AddAsync(deliverable, default);
+        await scope.ServiceProvider.GetRequiredService<IDeliverablesUnitOfWork>().SaveChangesAsync();
+        return deliverable.Id;
+    }
+
     public async Task<HttpResponseMessage> SendAsync(PmCaller? caller, HttpMethod method, string path, object? body = null)
     {
         using var request = new HttpRequestMessage(method, path);
@@ -243,11 +271,27 @@ public sealed class ProjectRolesDisabledHost : ProjectRolesHost
     protected override bool ProjectAccessEnabled => false;
 }
 
+/// <summary>The optional routes a module decided per project may have besides list, get, create and update.</summary>
+[Flags]
+public enum ProjectModuleRoutes
+{
+    None = 0,
+    Delete = 1,
+    Matrix = 2,
+    Settings = 4,
+    ForProjects = 8,
+    Submit = 16,
+    Analyze = 32,
+    All = Delete | Matrix | Settings | ForProjects | Submit | Analyze
+}
+
 /// <summary>
-/// A module whose permissions are decided per project, described by the routes and bodies its REST surface shares with the others:
-/// <c>{base}?projectId=</c>, <c>{base}/{id}</c>, <c>/matrix</c>, <c>/settings</c>, <c>/for-projects</c>, <c>/submit-for-approval</c>
-/// and <c>/analyze</c>. Migrating another module adds one entry to <see cref="ProjectScopedModules.All"/>.
+/// A module whose permissions are decided per project, described by its REST surface: always <c>{base}?projectId=</c>, <c>{base}/{id}</c>,
+/// <c>POST {base}</c> and <c>PUT {base}/{id}</c>; and, as <see cref="Routes"/> says, <c>DELETE {base}/{id}</c>, <c>/matrix</c>, <c>/settings</c>,
+/// <c>/for-projects</c>, <c>/{id}/submit-for-approval</c> and <c>/analyze</c>. Migrating another module adds one entry to
+/// <see cref="ProjectScopedModules.All"/>.
 /// </summary>
+/// <param name="NewItem">The body that creates an item in a project: (host, tenant, project). It may put what the item needs in place first.</param>
 public sealed record ProjectScopedModule(
     string Name,
     string BasePath,
@@ -255,10 +299,18 @@ public sealed record ProjectScopedModule(
     string Create,
     string Edit,
     string Delete,
-    Func<Guid, Guid, object> NewItem,
+    Func<ProjectRolesHost, Guid, Guid, Task<object>> NewItem,
     object UpdateItem,
-    Func<Guid, Guid, object> Settings)
+    ProjectModuleRoutes Routes)
 {
+    /// <summary>The body of <c>PUT {base}/settings</c>: (tenant, project). Only with <see cref="ProjectModuleRoutes.Settings"/>.</summary>
+    public Func<Guid, Guid, object>? Settings { get; init; }
+
+    /// <summary>The body of <c>PUT {base}/{id}/status</c>, guarded by <see cref="Edit"/>, for a module that has it.</summary>
+    public object? StatusChange { get; init; }
+
+    public bool Has(ProjectModuleRoutes route) => (Routes & route) == route;
+
     public override string ToString() => Name;
 }
 
@@ -268,28 +320,51 @@ public static class ProjectScopedModules
     [
         new("Risk", "/api/project-management/risks",
             RiskPermissions.View, RiskPermissions.Create, RiskPermissions.Edit, RiskPermissions.Delete,
-            (tenant, project) => new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 },
+            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 }),
             new { description = "Changed", probabilityScore = 2, severityScore = 2, impactScore = 2 },
-            (tenant, project) => new { tenantId = tenant, projectId = project }),
+            ProjectModuleRoutes.All)
+        {
+            Settings = (tenant, project) => new { tenantId = tenant, projectId = project },
+        },
         new("Stakeholder", "/api/project-management/stakeholders",
             StakeholderPermissions.View, StakeholderPermissions.Create, StakeholderPermissions.Edit, StakeholderPermissions.Delete,
-            (tenant, project) => new { tenantId = tenant, projectId = project, name = "Supplier", isInternal = false, power = "High", interest = "High" },
+            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, name = "Supplier", isInternal = false, power = "High", interest = "High" }),
             new { name = "Changed", isInternal = false, power = "Low", interest = "Low" },
-            (tenant, project) => new { tenantId = tenant, projectId = project, manageClosely = "Meet weekly" }),
+            ProjectModuleRoutes.All)
+        {
+            Settings = (tenant, project) => new { tenantId = tenant, projectId = project, manageClosely = "Meet weekly" },
+        },
+        new("Deliverables", "/api/project-management/deliverables",
+            DeliverablePermissions.View, DeliverablePermissions.Create, DeliverablePermissions.Edit, DeliverablePermissions.Delete,
+            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, title = "Design document" }),
+            new { title = "Changed" },
+            ProjectModuleRoutes.None)
+        {
+            StatusChange = new { status = "InProgress" },
+        },
+        new("Kpi", "/api/project-management/kpis",
+            KpiPermissions.View, KpiPermissions.Create, KpiPermissions.Edit, KpiPermissions.Delete,
+            async (host, tenant, project) => new
+            {
+                tenantId = tenant, projectId = project, deliverableId = await host.DeliverableAsync(tenant, project),
+                type = "Lag", description = "On time", targetValue = 95,
+            },
+            new { description = "Changed", targetValue = 90 },
+            ProjectModuleRoutes.Delete),
     ];
 
-    public static TheoryData<string> Names
-    {
-        get
-        {
-            var names = new TheoryData<string>();
-            foreach (var module in All)
-            {
-                names.Add(module.Name);
-            }
+    public static TheoryData<string> Names => NamesWith(ProjectModuleRoutes.None);
 
-            return names;
+    /// <summary>The modules that have all of <paramref name="routes"/>.</summary>
+    public static TheoryData<string> NamesWith(ProjectModuleRoutes routes)
+    {
+        var names = new TheoryData<string>();
+        foreach (var module in All.Where(module => module.Has(routes)))
+        {
+            names.Add(module.Name);
         }
+
+        return names;
     }
 
     public static ProjectScopedModule Named(string name) => All.Single(module => module.Name == name);
@@ -317,49 +392,91 @@ public sealed record ProjectRolesScene(Guid ProjectId, PmCaller Owner, PmCaller 
 public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
 {
     public static TheoryData<string> Modules => ProjectScopedModules.Names;
+    public static TheoryData<string> ModulesWithDelete => ProjectScopedModules.NamesWith(ProjectModuleRoutes.Delete);
+    public static TheoryData<string> ModulesWithForProjects => ProjectScopedModules.NamesWith(ProjectModuleRoutes.ForProjects);
+    public static TheoryData<string> ModulesWithAnalyze => ProjectScopedModules.NamesWith(ProjectModuleRoutes.Analyze);
 
     private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, HttpMethod method, string path, object? body = null) =>
         (await host.SendAsync(caller, method, path, body)).StatusCode;
 
     private async Task<Guid> ItemAsync(ProjectScopedModule module, PmCaller by, Guid project)
     {
-        var created = await host.SendAsync(by, HttpMethod.Post, module.BasePath, module.NewItem(by.Tenant, project));
+        var created = await host.SendAsync(by, HttpMethod.Post, module.BasePath, await module.NewItem(host, by.Tenant, project));
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         return (await host.JsonAsync(created)).GetProperty("id").GetGuid();
     }
 
+    /// <summary>Every route of the module that touches one existing item or the project, with the status a refused caller gets: all 403.</summary>
+    private IEnumerable<(HttpMethod Method, string Path, object? Body)> GuardedRoutes(ProjectScopedModule module, PmCaller caller, Guid project, Guid id, object newItem)
+    {
+        yield return (HttpMethod.Get, $"{module.BasePath}?projectId={project}", null);
+        yield return (HttpMethod.Get, $"{module.BasePath}/{id}", null);
+        yield return (HttpMethod.Post, module.BasePath, newItem);
+        yield return (HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem);
+        if (module.StatusChange is { } status)
+        {
+            yield return (HttpMethod.Put, $"{module.BasePath}/{id}/status", status);
+        }
+
+        if (module.Has(ProjectModuleRoutes.Matrix))
+        {
+            yield return (HttpMethod.Get, $"{module.BasePath}/matrix?projectId={project}", null);
+        }
+
+        if (module.Has(ProjectModuleRoutes.Settings))
+        {
+            yield return (HttpMethod.Get, $"{module.BasePath}/settings?projectId={project}", null);
+            yield return (HttpMethod.Put, $"{module.BasePath}/settings", module.Settings!(caller.Tenant, project));
+        }
+
+        if (module.Has(ProjectModuleRoutes.Submit))
+        {
+            yield return (HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval", null);
+        }
+
+        if (module.Has(ProjectModuleRoutes.Analyze))
+        {
+            yield return (HttpMethod.Post, $"{module.BasePath}/analyze?projectId={project}&projectContext=x", null);
+        }
+
+        if (module.Has(ProjectModuleRoutes.Delete))
+        {
+            yield return (HttpMethod.Delete, $"{module.BasePath}/{id}", null);
+        }
+    }
+
     [Fact]
-    public void EveryMigratedModule_IsInTheTable()
+    public void EveryModuleDeclaringPerProjectPermissions_IsInTheTable()
     {
         // A module that declares its permissions per project must be exercised here: without its service checks every signed-in user would pass.
         using var scope = host.ServicesForTests.CreateScope();
-        var declaredModules = scope.ServiceProvider.GetServices<IPermissionCatalog>()
+        var declared = scope.ServiceProvider.GetServices<IPermissionCatalog>()
             .SelectMany(catalog => catalog.GetPermissions())
             .Where(permission => permission.Scope == PermissionScope.Project && permission.Module != "ProjectAccess")
             .Select(permission => permission.Name)
-            .ToHashSet();
+            .Where(name => name.EndsWith(".View") || name.EndsWith(".Create") || name.EndsWith(".Edit") || name.EndsWith(".Delete"))
+            .ToList();
         var tested = ProjectScopedModules.All.SelectMany(module => new[] { module.View, module.Create, module.Edit, module.Delete }).ToHashSet();
 
-        Assert.Empty(declaredModules.Where(name => name.EndsWith(".View") || name.EndsWith(".Create") || name.EndsWith(".Edit") || name.EndsWith(".Delete")).Except(tested));
+        Assert.NotEmpty(declared);
+        Assert.Empty(declared.Except(tested));
     }
 
     [Theory]
     [MemberData(nameof(Modules))]
-    public async Task AManagerWithNoOrganizationWidePermission_WorksOnTheirProject_ThroughTheWholePipeline(string name)
+    public async Task AManagerWithNoOrganizationWidePermission_UsesEveryRoute_ThroughTheWholePipeline(string name)
     {
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
-
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
+        var newItem = await module.NewItem(host, s.Manager.Tenant, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/{id}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/matrix?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/settings?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Manager.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
-        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+        foreach (var (method, path, body) in GuardedRoutes(module, s.Manager, s.ProjectId, id, newItem))
+        {
+            var status = await StatusAsync(s.Manager, method, path, body);
+            // Allowed: the route does its work (an analyze route reaches the missing analyzer, "not configured").
+            Assert.True(status is HttpStatusCode.OK or HttpStatusCode.NoContent or HttpStatusCode.NotImplemented, $"{method} {path}: {status}");
+        }
     }
 
     [Theory]
@@ -369,7 +486,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, module.BasePath, module.NewItem(s.Owner.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, module.BasePath, await module.NewItem(host, s.Owner.Tenant, s.ProjectId)));
     }
 
     [Theory]
@@ -379,34 +496,28 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
+        var newItem = await module.NewItem(host, s.Member.Tenant, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{module.BasePath}/{id}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, module.BasePath, module.NewItem(s.Member.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Member.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+        foreach (var (method, path, body) in GuardedRoutes(module, s.Member, s.ProjectId, id, newItem))
+        {
+            var expected = method == HttpMethod.Get ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
+            Assert.True(expected == await StatusAsync(s.Member, method, path, body), $"{method} {path}");
+        }
     }
 
     [Theory]
     [MemberData(nameof(Modules))]
-    public async Task APersonWithNoRoleInTheProject_IsRefusedEverywhere(string name)
+    public async Task APersonWithNoRoleInTheProject_IsRefusedOnEveryRoute(string name)
     {
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
+        var newItem = await module.NewItem(host, s.Outsider.Tenant, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/{id}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/matrix?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/settings?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Outsider.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, module.BasePath, module.NewItem(s.Outsider.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{module.BasePath}/analyze?projectId={s.ProjectId}&projectContext=x"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+        foreach (var (method, path, body) in GuardedRoutes(module, s.Outsider, s.ProjectId, id, newItem))
+        {
+            Assert.True(HttpStatusCode.Forbidden == await StatusAsync(s.Outsider, method, path, body), $"{method} {path}");
+        }
     }
 
     [Theory]
@@ -417,10 +528,12 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
         var claimOnly = await host.UserAsync(null, module.View, module.Create, module.Edit, module.Delete);
+        var newItem = await module.NewItem(host, claimOnly.Tenant, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Get, $"{module.BasePath}/{id}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Post, module.BasePath, module.NewItem(claimOnly.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+        foreach (var (method, path, body) in GuardedRoutes(module, claimOnly, s.ProjectId, id, newItem))
+        {
+            Assert.True(HttpStatusCode.Forbidden == await StatusAsync(claimOnly, method, path, body), $"{method} {path}");
+        }
     }
 
     [Theory]
@@ -434,7 +547,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var id = await ItemAsync(module, admin, s.ProjectId);
 
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{module.BasePath}/{id}"));
-        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(admin, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
     }
 
     [Theory]
@@ -447,7 +560,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var foreignAdmin = await host.UserAsync(otherTenant, ProjectPermissions.ManageAll);
 
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, module.BasePath, module.NewItem(otherTenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, module.BasePath, await module.NewItem(host, otherTenant, s.ProjectId)));
     }
 
     [Theory]
@@ -459,12 +572,22 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var admin = await host.UserAsync(null, ProjectPermissions.ManageAll);
         var nowhere = Guid.NewGuid();
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, module.BasePath, module.NewItem(anyone.Tenant, nowhere)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, module.BasePath, module.NewItem(admin.Tenant, nowhere)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, module.BasePath, await module.NewItem(host, anyone.Tenant, nowhere)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, module.BasePath, await module.NewItem(host, admin.Tenant, nowhere)));
     }
 
     [Theory]
     [MemberData(nameof(Modules))]
+    public async Task AnUnauthenticatedRequest_IsRefused(string name)
+    {
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(ModulesWithForProjects))]
     public async Task AListAcrossProjects_HoldsOnlyWhatThePersonMayView(string name)
     {
         var module = ProjectScopedModules.Named(name);
@@ -481,7 +604,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
     }
 
     [Theory]
-    [MemberData(nameof(Modules))]
+    [MemberData(nameof(ModulesWithAnalyze))]
     public async Task TheAnalyzeRoute_AsksThePermissionToo_BeforeAnythingElse(string name)
     {
         var module = ProjectScopedModules.Named(name);
@@ -494,7 +617,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
     }
 
     [Theory]
-    [MemberData(nameof(Modules))]
+    [MemberData(nameof(ModulesWithDelete))]
     public async Task AProjectCanWithholdTheModulesDeletePermission_AndOnlyThatProjectIsAffected(string name)
     {
         var module = ProjectScopedModules.Named(name);
@@ -510,16 +633,6 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{here}"));
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/{here}"));
         Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{there}"));
-    }
-
-    [Theory]
-    [MemberData(nameof(Modules))]
-    public async Task AnUnauthenticatedRequest_IsRefused(string name)
-    {
-        var module = ProjectScopedModules.Named(name);
-        var s = await ProjectRolesScene.CreateAsync(host);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
     }
 }
 
@@ -630,6 +743,8 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
 
         Assert.Contains(RiskPermissions.View, mine);
         Assert.Contains(StakeholderPermissions.View, mine);
+        Assert.Contains(DeliverablePermissions.View, mine);
+        Assert.Contains(KpiPermissions.View, mine);
         Assert.DoesNotContain(RiskPermissions.Create, mine);
         Assert.Empty((await host.JsonAsync(await host.SendAsync(s.Outsider, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}/me"))).EnumerateArray());
     }
@@ -654,14 +769,14 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
         var manager = await host.UserAsync();
         var projectId = await host.ProjectAsync(host.Tenant, manager.Id, manager.Id);
         var holder = await host.UserAsync(null, module.View, module.Create);
-        var body = module.NewItem(host.Tenant, projectId);
+        var body = await module.NewItem(host, host.Tenant, projectId);
 
         // Holding the permission is enough, whatever one's part in the project; the project's manager without it is refused.
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Post, module.BasePath, body));
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, module.BasePath, body));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Delete, $"{module.BasePath}/{Guid.NewGuid()}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Put, $"{module.BasePath}/{Guid.NewGuid()}", module.UpdateItem));
     }
 
     [Fact]
@@ -682,6 +797,7 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
         var scopes = scope.ServiceProvider.GetRequiredService<PermissionScopeMap>();
 
         Assert.DoesNotContain(ProjectAccessPermissions.ManageProject, names);
+        Assert.Empty(scope.ServiceProvider.GetServices<IScopedPermissionDecider>());
         Assert.All(ProjectScopedModules.All, module => Assert.Equal(PermissionScope.Global, scopes.Of(module.View)));
     }
 }

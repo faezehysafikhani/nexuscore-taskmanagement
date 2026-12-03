@@ -2,6 +2,11 @@ using NexusCore.Application.Identity.Permissions;
 
 namespace Nexus.ProjectManagement.Kpi.Permissions;
 
+/// <summary>
+/// Every permission here is decided in one project (<see cref="PermissionScope.Project"/>): <c>KpiService</c> asks the project's
+/// roles before each operation. In a host that has not installed project roles the scope is not in force and these stay ordinary
+/// organization-wide permissions.
+/// </summary>
 public static class KpiPermissions
 {
     public const string View = "Kpi.View";
@@ -11,10 +16,10 @@ public static class KpiPermissions
 
     public static IReadOnlyList<PermissionDefinition> All { get; } =
     [
-        new(View, "Kpi", "مشاهده شاخص‌های کلیدی عملکرد"),
-        new(Create, "Kpi", "ایجاد شاخص کلیدی عملکرد"),
-        new(Edit, "Kpi", "ویرایش شاخص‌های کلیدی عملکرد"),
-        new(Delete, "Kpi", "حذف شاخص‌های کلیدی عملکرد")
+        new(View, "Kpi", "مشاهده شاخص‌های کلیدی عملکرد", PermissionScope.Project),
+        new(Create, "Kpi", "ایجاد شاخص کلیدی عملکرد", PermissionScope.Project),
+        new(Edit, "Kpi", "ویرایش شاخص‌های کلیدی عملکرد", PermissionScope.Project),
+        new(Delete, "Kpi", "حذف شاخص‌های کلیدی عملکرد", PermissionScope.Project)
     ];
 }
 

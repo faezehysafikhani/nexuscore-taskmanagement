@@ -1,15 +1,23 @@
 using Nexus.ProjectManagement.Deliverables.Application.Dtos;
 using Nexus.ProjectManagement.Deliverables.Domain;
+using Nexus.ProjectManagement.Deliverables.Permissions;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.Deliverables.Application;
 
 public sealed class DeliverableService(
     IDeliverableRepository repository,
-    IDeliverablesUnitOfWork unitOfWork) : IDeliverableService
+    IDeliverablesUnitOfWork unitOfWork,
+    IScopedPermissionAuthorizer? permissions = null) : IDeliverableService
 {
     public async Task<Result<IReadOnlyList<DeliverableDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, DeliverablePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<DeliverableDto>>(notAllowed);
+        }
+
         var deliverables = await repository.ListByProjectAsync(projectId, cancellationToken);
         return Result.Success<IReadOnlyList<DeliverableDto>>(deliverables.Select(ToDto).ToList());
     }
@@ -17,13 +25,26 @@ public sealed class DeliverableService(
     public async Task<Result<DeliverableDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var deliverable = await repository.GetByIdAsync(id, cancellationToken);
-        return deliverable is null
-            ? Result.Failure<DeliverableDto>(Error.NotFound("Deliverable not found."))
-            : Result.Success(ToDto(deliverable));
+        if (deliverable is null)
+        {
+            return Result.Failure<DeliverableDto>(Error.NotFound("Deliverable not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, deliverable.ProjectId, DeliverablePermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DeliverableDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(deliverable));
     }
 
     public async Task<Result<DeliverableDto>> CreateAsync(CreateDeliverableRequest request, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, DeliverablePermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DeliverableDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Title))
         {
             return Result.Failure<DeliverableDto>(Error.Validation("Title is required."));
@@ -45,6 +66,11 @@ public sealed class DeliverableService(
             return Result.Failure<DeliverableDto>(Error.NotFound("Deliverable not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, deliverable.ProjectId, DeliverablePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DeliverableDto>(notAllowed);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Title))
         {
             return Result.Failure<DeliverableDto>(Error.Validation("Title is required."));
@@ -61,6 +87,11 @@ public sealed class DeliverableService(
         if (deliverable is null)
         {
             return Result.Failure<DeliverableDto>(Error.NotFound("Deliverable not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, deliverable.ProjectId, DeliverablePermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<DeliverableDto>(notAllowed);
         }
 
         deliverable.ChangeStatus(request.Status);
