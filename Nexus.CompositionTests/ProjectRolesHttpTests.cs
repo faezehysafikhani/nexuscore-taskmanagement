@@ -57,7 +57,9 @@ using Nexus.ProjectManagement.StakeholderManagement.Permissions;
 using Nexus.ProjectManagement.Team;
 using Nexus.ProjectManagement.Team.Application;
 using Nexus.ProjectManagement.Team.Domain;
+using Nexus.ProjectManagement.Team.Endpoints;
 using Nexus.ProjectManagement.Team.Infrastructure;
+using Nexus.ProjectManagement.Team.Permissions;
 using NexusCore.Application;
 using NexusCore.Application.Identity.Permissions;
 using NexusCore.Application.Security;
@@ -174,6 +176,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapProjectDocumentEndpoints();
         _app.MapProgressEndpoints();
         _app.MapProjectHistoryEndpoints();
+        _app.MapTeamEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -327,12 +330,13 @@ public enum ProjectModuleRoutes
     ForProjects = 8,
     Submit = 16,
     Analyze = 32,
-    All = Delete | Matrix | Settings | ForProjects | Submit | Analyze
+    GetById = 64,
+    All = Delete | Matrix | Settings | ForProjects | Submit | Analyze | GetById
 }
 
 /// <summary>
-/// A module whose permissions are decided per project, described by its REST surface: always <c>{base}?projectId=</c>, <c>{base}/{id}</c>,
-/// <c>POST {base}</c> and <c>PUT {base}/{id}</c>; and, as <see cref="Routes"/> says, <c>DELETE {base}/{id}</c>, <c>/matrix</c>, <c>/settings</c>,
+/// A module whose permissions are decided per project, described by its REST surface: always <c>{base}?projectId=</c>,
+/// <c>POST {base}</c> and <c>PUT {base}/{id}</c>; and, as <see cref="Routes"/> says, <c>GET {base}/{id}</c>, <c>DELETE {base}/{id}</c>, <c>/matrix</c>, <c>/settings</c>,
 /// <c>/for-projects</c>, <c>/{id}/submit-for-approval</c> and <c>/analyze</c>. Migrating another module adds one entry to
 /// <see cref="ProjectScopedModules.All"/>.
 /// </summary>
@@ -435,7 +439,7 @@ public static class ProjectScopedModules
             DeliverablePermissions.View, DeliverablePermissions.Create, DeliverablePermissions.Edit, DeliverablePermissions.Delete,
             (_, tenant, project) => Task.FromResult(new ItemRequest(new { tenantId = tenant, projectId = project, title = "Design document" })),
             new { title = "Changed" },
-            ProjectModuleRoutes.None)
+            ProjectModuleRoutes.GetById)
         {
             StatusChange = new { status = "InProgress" },
             KnownRoutes = ["GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "PUT /{id:guid}/status"],
@@ -448,7 +452,7 @@ public static class ProjectScopedModules
                 type = "Lag", description = "On time", targetValue = 95,
             }),
             new { description = "Changed", targetValue = 90 },
-            ProjectModuleRoutes.Delete)
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.GetById)
         {
             KnownRoutes = ["GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}"],
         },
@@ -456,7 +460,7 @@ public static class ProjectScopedModules
             ProjectDocumentPermissions.View, ProjectDocumentPermissions.Upload, ProjectDocumentPermissions.Edit, ProjectDocumentPermissions.Delete,
             (_, _, project) => Task.FromResult(new ItemRequest(PdfUpload(), $"?projectId={project}&description=Charter&documentType=Report")),
             new { description = "Changed", documentType = "Letter" },
-            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit)
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit | ProjectModuleRoutes.GetById)
         {
             ExtraRoutes = (project, id) =>
             [
@@ -481,12 +485,29 @@ public static class ProjectScopedModules
                 tenantId = tenant, projectId = project, registerDate = "2026-10-12", rootCause = "Other", description = "Late supplier", timeImpactDays = 5,
             })),
             new { registerDate = "2026-10-12", rootCause = "Funding", description = "Changed" },
-            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit)
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit | ProjectModuleRoutes.GetById)
         {
             KnownRoutes =
             [
                 "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
             ],
+        },
+        new("TeamMembers", "/api/project-management/team/members",
+            TeamPermissions.View, TeamPermissions.ManageMembers, TeamPermissions.ManageMembers, TeamPermissions.ManageMembers,
+            async (host, tenant, project) => new ItemRequest(new { tenantId = tenant, projectId = project, userId = (await host.UserAsync(tenant)).Id, roleTitle = "Engineer" }),
+            new { roleTitle = "Lead engineer" },
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects)
+        {
+            // available-users and set are exercised by ProjectTeamHttpTests: the first needs ManageMembers to read, the second replaces the whole team.
+            KnownRoutes = ["GET /", "POST /", "PUT /{memberId:guid}", "DELETE /{memberId:guid}", "POST /for-projects", "GET /available-users", "PUT /set"],
+        },
+        new("TeamGovernance", "/api/project-management/team/governance-roles",
+            TeamPermissions.View, TeamPermissions.ManageGovernance, TeamPermissions.ManageGovernance, TeamPermissions.ManageGovernance,
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new { tenantId = tenant, projectId = project, title = "Sponsor" })),
+            new { title = "Steering committee" },
+            ProjectModuleRoutes.Delete)
+        {
+            KnownRoutes = ["GET /", "POST /", "PUT /{id:guid}", "DELETE /{id:guid}"],
         },
     ];
 
@@ -581,7 +602,11 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         ProjectScopedModule module, PmCaller caller, Guid project, Guid id, (string Path, object Body) newItem)
     {
         yield return (HttpMethod.Get, $"{module.BasePath}?projectId={project}", null);
-        yield return (HttpMethod.Get, $"{module.BasePath}/{id}", null);
+        if (module.Has(ProjectModuleRoutes.GetById))
+        {
+            yield return (HttpMethod.Get, $"{module.BasePath}/{id}", null);
+        }
+
         yield return (HttpMethod.Post, newItem.Path, newItem.Body);
         yield return (HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem);
         if (module.StatusChange is { } status)
@@ -728,7 +753,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
 
         var id = await ItemAsync(module, admin, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
     }
 
@@ -781,12 +806,15 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var elsewhere = await host.UserAsync();
         var otherProject = await host.ProjectAsync(host.Tenant, elsewhere.Id, elsewhere.Id);
         var mine = await ItemAsync(module, s.Manager, s.ProjectId);
-        await ItemAsync(module, elsewhere, otherProject);
+        var theirs = await ItemAsync(module, elsewhere, otherProject);
 
         var response = await host.SendAsync(s.Manager, HttpMethod.Post, $"{module.BasePath}/for-projects", new { projectIds = new[] { s.ProjectId, otherProject } });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal([mine], (await host.JsonAsync(response)).EnumerateArray().Select(item => item.GetProperty("id").GetGuid()));
+        var listed = (await host.JsonAsync(response)).EnumerateArray().ToList();
+        Assert.Contains(mine, listed.Select(item => item.GetProperty("id").GetGuid()));
+        Assert.DoesNotContain(theirs, listed.Select(item => item.GetProperty("id").GetGuid()));
+        Assert.All(listed, item => Assert.Equal(s.ProjectId, item.GetProperty("projectId").GetGuid()));
     }
 
     [Theory]
@@ -817,7 +845,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
 
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{here}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/{here}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
         Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{there}"));
     }
 }
@@ -963,7 +991,7 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, byManager.Path, byManager.Body));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Put, $"{module.BasePath}/{Guid.NewGuid()}", module.UpdateItem));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Put, $"{module.BasePath}/{Guid.NewGuid()}", module.UpdateItem));
     }
 
     [Fact]
@@ -1121,5 +1149,40 @@ public sealed class ProjectScopedReadOnlyDisabledHttpTests(ProjectRolesDisabledH
 
         Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(holder, HttpMethod.Get, path)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(manager, HttpMethod.Get, path)).StatusCode);
+    }
+}
+
+/// <summary>The two team routes outside the shared shape: picking people to add, and replacing the whole team.</summary>
+public sealed class ProjectTeamHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+{
+    private const string Members = "/api/project-management/team/members";
+
+    [Fact]
+    public async Task ThePeopleToPickFrom_AreForWhoeverMayChangeTheTeam_NotWhoeverMaySeeIt()
+    {
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var path = $"{Members}/available-users?projectId={s.ProjectId}";
+
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(s.Manager, HttpMethod.Get, path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(s.Member, HttpMethod.Get, path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(s.Outsider, HttpMethod.Get, path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReplacingTheTeam_IsForWhoeverMayChangeIt_AndDecidesWhoIsAMember()
+    {
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var newcomer = await host.UserAsync();
+        var body = new { tenantId = host.Tenant, projectId = s.ProjectId, userIds = new[] { newcomer.Id } };
+        var list = $"/api/project-management/risks?projectId={s.ProjectId}";
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(s.Member, HttpMethod.Put, $"{Members}/set", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(newcomer, HttpMethod.Get, list)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(s.Manager, HttpMethod.Put, $"{Members}/set", body)).StatusCode);
+
+        // The team is the member role: the newcomer may now look, and the one who was replaced may not.
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(newcomer, HttpMethod.Get, list)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(s.Member, HttpMethod.Get, list)).StatusCode);
     }
 }
