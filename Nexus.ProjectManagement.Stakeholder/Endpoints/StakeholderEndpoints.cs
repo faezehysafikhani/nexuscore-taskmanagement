@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.StakeholderManagement.Application;
 using Nexus.ProjectManagement.StakeholderManagement.Application.Dtos;
 using Nexus.ProjectManagement.StakeholderManagement.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
 
 namespace Nexus.ProjectManagement.StakeholderManagement.Endpoints;
 
@@ -58,8 +60,14 @@ public static class StakeholderEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(StakeholderPermissions.Submit);
 
-        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IStakeholderAnalyzer? analyzer, CancellationToken cancellationToken) =>
+        group.MapPost("/analyze", async (Guid projectId, string projectContext, [FromServices] IStakeholderAnalyzer? analyzer, [FromServices] IProjectOwnershipAuthorizer? ownership, CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own, so the per-project permission is asked here.
+                if (await ownership.RequirePermissionAsync(projectId, StakeholderPermissions.Create, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (analyzer is null)
                 {
                     return Results.Problem("AI stakeholder analysis is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);

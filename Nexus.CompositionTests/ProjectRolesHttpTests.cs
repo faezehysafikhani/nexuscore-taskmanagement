@@ -28,6 +28,10 @@ using Nexus.ProjectManagement.RiskManagement;
 using Nexus.ProjectManagement.RiskManagement.Endpoints;
 using Nexus.ProjectManagement.RiskManagement.Infrastructure;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
+using Nexus.ProjectManagement.StakeholderManagement;
+using Nexus.ProjectManagement.StakeholderManagement.Endpoints;
+using Nexus.ProjectManagement.StakeholderManagement.Infrastructure;
+using Nexus.ProjectManagement.StakeholderManagement.Permissions;
 using Nexus.ProjectManagement.Team;
 using Nexus.ProjectManagement.Team.Application;
 using Nexus.ProjectManagement.Team.Domain;
@@ -46,8 +50,8 @@ namespace Nexus.CompositionTests;
 public sealed record PmCaller(Guid Id, Guid Tenant, string Token);
 
 /// <summary>
-/// A real host (test server, real JWT sign-in, the real authorization pipeline) composing the project-management modules a Risk
-/// request passes through, over in-memory stores. <see cref="ProjectAccessEnabled"/> is the only difference between the two hosts below.
+/// A real host (test server, real JWT sign-in, the real authorization pipeline) composing the project-management modules migrated
+/// to per-project permissions (see <see cref="ProjectScopedModules"/>), over in-memory stores. <see cref="ProjectAccessEnabled"/> is the only difference between the two hosts below.
 /// </summary>
 public abstract class ProjectRolesHost : IAsyncLifetime
 {
@@ -83,6 +87,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddScoped<IProjectMembershipReader, TeamProjectMembershipReader>();
         builder.Services.AddRiskManagement();
         builder.Services.AddRiskManagementInfrastructure(configuration);
+        builder.Services.AddStakeholderManagement();
+        builder.Services.AddStakeholderManagementInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -90,6 +96,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<ProjectManagementCoreDbContext>(builder.Services);
         UseInMemory<TeamDbContext>(builder.Services);
         UseInMemory<RiskManagementDbContext>(builder.Services);
+        UseInMemory<StakeholderManagementDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -117,6 +124,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.UseAuthentication();
         _app.UseAuthorization();
         _app.MapRiskEndpoints();
+        _app.MapStakeholderEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -236,18 +244,61 @@ public sealed class ProjectRolesDisabledHost : ProjectRolesHost
 }
 
 /// <summary>
-/// Project roles over HTTP, through the real policies, JWT and services: a person's access in a project comes from their role in
-/// it (owner, manager, team member), changed by the tenant's template and the project's own differences - not from claims.
+/// A module whose permissions are decided per project, described by the routes and bodies its REST surface shares with the others:
+/// <c>{base}?projectId=</c>, <c>{base}/{id}</c>, <c>/matrix</c>, <c>/settings</c>, <c>/for-projects</c>, <c>/submit-for-approval</c>
+/// and <c>/analyze</c>. Migrating another module adds one entry to <see cref="ProjectScopedModules.All"/>.
 /// </summary>
-public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+public sealed record ProjectScopedModule(
+    string Name,
+    string BasePath,
+    string View,
+    string Create,
+    string Edit,
+    string Delete,
+    Func<Guid, Guid, object> NewItem,
+    object UpdateItem,
+    Func<Guid, Guid, object> Settings)
 {
-    private const string Risks = "/api/project-management/risks";
-    private const string Access = "/api/project-management/access";
+    public override string ToString() => Name;
+}
 
-    private sealed record Scene(Guid ProjectId, PmCaller Owner, PmCaller Manager, PmCaller Member, PmCaller Outsider);
+public static class ProjectScopedModules
+{
+    public static IReadOnlyList<ProjectScopedModule> All { get; } =
+    [
+        new("Risk", "/api/project-management/risks",
+            RiskPermissions.View, RiskPermissions.Create, RiskPermissions.Edit, RiskPermissions.Delete,
+            (tenant, project) => new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 },
+            new { description = "Changed", probabilityScore = 2, severityScore = 2, impactScore = 2 },
+            (tenant, project) => new { tenantId = tenant, projectId = project }),
+        new("Stakeholder", "/api/project-management/stakeholders",
+            StakeholderPermissions.View, StakeholderPermissions.Create, StakeholderPermissions.Edit, StakeholderPermissions.Delete,
+            (tenant, project) => new { tenantId = tenant, projectId = project, name = "Supplier", isInternal = false, power = "High", interest = "High" },
+            new { name = "Changed", isInternal = false, power = "Low", interest = "Low" },
+            (tenant, project) => new { tenantId = tenant, projectId = project, manageClosely = "Meet weekly" }),
+    ];
 
-    /// <summary>A project with an owner, a manager and a team member, and a person with no part in it - none holding any organization-wide permission.</summary>
-    private async Task<Scene> SceneAsync(Guid? tenant = null)
+    public static TheoryData<string> Names
+    {
+        get
+        {
+            var names = new TheoryData<string>();
+            foreach (var module in All)
+            {
+                names.Add(module.Name);
+            }
+
+            return names;
+        }
+    }
+
+    public static ProjectScopedModule Named(string name) => All.Single(module => module.Name == name);
+}
+
+/// <summary>A project with an owner, a manager and a team member, and a person with no part in it - none holding any organization-wide permission.</summary>
+public sealed record ProjectRolesScene(Guid ProjectId, PmCaller Owner, PmCaller Manager, PmCaller Member, PmCaller Outsider)
+{
+    public static async Task<ProjectRolesScene> CreateAsync(ProjectRolesHost host, Guid? tenant = null)
     {
         var tenantId = tenant ?? host.Tenant;
         var owner = await host.UserAsync(tenantId);
@@ -255,209 +306,272 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
         var member = await host.UserAsync(tenantId);
         var outsider = await host.UserAsync(tenantId);
         var projectId = await host.ProjectAsync(tenantId, manager.Id, owner.Id, member.Id);
-        return new Scene(projectId, owner, manager, member, outsider);
+        return new ProjectRolesScene(projectId, owner, manager, member, outsider);
     }
+}
 
-    private static object NewRisk(Guid tenant, Guid project, string description = "Supplier delay") =>
-        new { tenantId = tenant, projectId = project, description, probabilityScore = 3, severityScore = 3, impactScore = 3 };
-
-    private async Task<Guid> RiskAsync(PmCaller by, Guid project)
-    {
-        var created = await host.SendAsync(by, HttpMethod.Post, Risks, NewRisk(by.Tenant, project));
-        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
-        return (await host.JsonAsync(created)).GetProperty("id").GetGuid();
-    }
+/// <summary>
+/// Every module decided per project, over HTTP through the real policies, JWT and services: a person's access in a project comes from
+/// their role in it (owner, manager, team member), not from organization-wide grants.
+/// </summary>
+public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+{
+    public static TheoryData<string> Modules => ProjectScopedModules.Names;
 
     private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, HttpMethod method, string path, object? body = null) =>
         (await host.SendAsync(caller, method, path, body)).StatusCode;
 
-    // ---------------------------------------------------------------- access comes from the role, not from claims
-
-    [Fact]
-    public async Task AManagerWithNoOrganizationWidePermission_WorksOnTheirProjectsRisks_ThroughTheWholePipeline()
+    private async Task<Guid> ItemAsync(ProjectScopedModule module, PmCaller by, Guid project)
     {
-        var s = await SceneAsync();
-
-        var riskId = await RiskAsync(s.Manager, s.ProjectId);
-
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{Risks}/{riskId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{Risks}/matrix?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Put, $"{Risks}/{riskId}",
-            new { description = "Changed", probabilityScore = 2, severityScore = 2, impactScore = 2 }));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Post, $"{Risks}/{riskId}/submit-for-approval"));
-        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{Risks}/{riskId}"));
+        var created = await host.SendAsync(by, HttpMethod.Post, module.BasePath, module.NewItem(by.Tenant, project));
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        return (await host.JsonAsync(created)).GetProperty("id").GetGuid();
     }
 
     [Fact]
-    public async Task TheOwnerHoldsWhatTheManagerDoes()
+    public void EveryMigratedModule_IsInTheTable()
     {
-        var s = await SceneAsync();
+        // A module that declares its permissions per project must be exercised here: without its service checks every signed-in user would pass.
+        using var scope = host.ServicesForTests.CreateScope();
+        var declaredModules = scope.ServiceProvider.GetServices<IPermissionCatalog>()
+            .SelectMany(catalog => catalog.GetPermissions())
+            .Where(permission => permission.Scope == PermissionScope.Project && permission.Module != "ProjectAccess")
+            .Select(permission => permission.Name)
+            .ToHashSet();
+        var tested = ProjectScopedModules.All.SelectMany(module => new[] { module.View, module.Create, module.Edit, module.Delete }).ToHashSet();
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, Risks, NewRisk(s.Owner.Tenant, s.ProjectId)));
+        Assert.Empty(declaredModules.Where(name => name.EndsWith(".View") || name.EndsWith(".Create") || name.EndsWith(".Edit") || name.EndsWith(".Delete")).Except(tested));
     }
 
-    [Fact]
-    public async Task ATeamMemberMayLookByDefault_ButNotChange()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AManagerWithNoOrganizationWidePermission_WorksOnTheirProject_ThroughTheWholePipeline(string name)
     {
-        var s = await SceneAsync();
-        var riskId = await RiskAsync(s.Manager, s.ProjectId);
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{Risks}/{riskId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, Risks, NewRisk(s.Member.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Put, $"{Risks}/{riskId}",
-            new { description = "Changed", probabilityScore = 2, severityScore = 2, impactScore = 2 }));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, $"{Risks}/{riskId}/submit-for-approval"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Delete, $"{Risks}/{riskId}"));
+        var id = await ItemAsync(module, s.Manager, s.ProjectId);
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/matrix?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/settings?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Manager.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
+        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{id}"));
     }
 
-    [Fact]
-    public async Task APersonWithNoRoleInTheProject_IsRefusedEverywhere()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task TheOwnerHoldsWhatTheManagerDoes(string name)
     {
-        var s = await SceneAsync();
-        var riskId = await RiskAsync(s.Manager, s.ProjectId);
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}/{riskId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}/matrix?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}/settings?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}/response-submissions?riskId={riskId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, Risks, NewRisk(s.Outsider.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Put, $"{Risks}/settings",
-            new { tenantId = s.Outsider.Tenant, projectId = s.ProjectId }));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{Risks}/analyze?projectId={s.ProjectId}&projectContext=x"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Delete, $"{Risks}/{riskId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, module.BasePath, module.NewItem(s.Owner.Tenant, s.ProjectId)));
     }
 
-    [Fact]
-    public async Task AnOrganizationWideGrantOfARiskPermission_NoLongerOpensAProjectsRisks()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task ATeamMemberMayLookByDefault_ButNotChange(string name)
     {
-        var s = await SceneAsync();
-        var riskId = await RiskAsync(s.Manager, s.ProjectId);
-        var claimOnly = await host.UserAsync(null, RiskPermissions.View, RiskPermissions.Create, RiskPermissions.Edit, RiskPermissions.Delete);
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var id = await ItemAsync(module, s.Manager, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Get, $"{Risks}/{riskId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Post, Risks, NewRisk(claimOnly.Tenant, s.ProjectId)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Delete, $"{Risks}/{riskId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, module.BasePath, module.NewItem(s.Member.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Member.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Delete, $"{module.BasePath}/{id}"));
     }
 
-    [Fact]
-    public async Task AnAdministratorWithManageAll_IsNotLimitedByRoles()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task APersonWithNoRoleInTheProject_IsRefusedEverywhere(string name)
     {
-        var s = await SceneAsync();
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var id = await ItemAsync(module, s.Manager, s.ProjectId);
+
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/matrix?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{module.BasePath}/settings?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Put, $"{module.BasePath}/settings", module.Settings(s.Outsider.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, module.BasePath, module.NewItem(s.Outsider.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{module.BasePath}/{id}/submit-for-approval"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{module.BasePath}/analyze?projectId={s.ProjectId}&projectContext=x"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AnOrganizationWideGrantOfTheModulesPermissions_NoLongerOpensAProject(string name)
+    {
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var id = await ItemAsync(module, s.Manager, s.ProjectId);
+        var claimOnly = await host.UserAsync(null, module.View, module.Create, module.Edit, module.Delete);
+
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Post, module.BasePath, module.NewItem(claimOnly.Tenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(claimOnly, HttpMethod.Delete, $"{module.BasePath}/{id}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AnAdministratorWithManageAll_IsNotLimitedByRoles(string name)
+    {
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
         var admin = await host.UserAsync(null, ProjectPermissions.ManageAll);
 
-        var riskId = await RiskAsync(admin, s.ProjectId);
+        var id = await ItemAsync(module, admin, s.ProjectId);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{Risks}/{riskId}"));
-        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(admin, HttpMethod.Delete, $"{Risks}/{riskId}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{module.BasePath}/{id}"));
+        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(admin, HttpMethod.Delete, $"{module.BasePath}/{id}"));
     }
 
-    [Fact]
-    public async Task APersonOfAnotherOrganization_IsRefused_EvenWithManageAll()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task APersonOfAnotherOrganization_IsRefused_EvenWithManageAll(string name)
     {
-        var s = await SceneAsync();
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
         var otherTenant = await host.NewTenantAsync();
         var foreignAdmin = await host.UserAsync(otherTenant, ProjectPermissions.ManageAll);
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, Risks, NewRisk(otherTenant, s.ProjectId)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, module.BasePath, module.NewItem(otherTenant, s.ProjectId)));
     }
 
-    [Fact]
-    public async Task ARiskCannotBeCreatedInAProjectThatDoesNotExist()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task NothingCanBeCreatedInAProjectThatDoesNotExist(string name)
     {
+        var module = ProjectScopedModules.Named(name);
         var anyone = await host.UserAsync();
         var admin = await host.UserAsync(null, ProjectPermissions.ManageAll);
         var nowhere = Guid.NewGuid();
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, Risks, NewRisk(anyone.Tenant, nowhere)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, Risks, NewRisk(admin.Tenant, nowhere)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, module.BasePath, module.NewItem(anyone.Tenant, nowhere)));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, module.BasePath, module.NewItem(admin.Tenant, nowhere)));
     }
 
-    [Fact]
-    public async Task AnUnauthenticatedRequest_IsRefusedBeforeAnyProjectIsLookedAt()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AListAcrossProjects_HoldsOnlyWhatThePersonMayView(string name)
     {
-        var s = await SceneAsync();
-
-        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}"));
-    }
-
-    // ---------------------------------------------------------------- lists that span projects
-
-    [Fact]
-    public async Task AListAcrossProjects_HoldsOnlyWhatThePersonMayView()
-    {
-        var s = await SceneAsync();
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
         var elsewhere = await host.UserAsync();
         var otherProject = await host.ProjectAsync(host.Tenant, elsewhere.Id, elsewhere.Id);
-        var mine = await RiskAsync(s.Manager, s.ProjectId);
-        await RiskAsync(elsewhere, otherProject);
+        var mine = await ItemAsync(module, s.Manager, s.ProjectId);
+        await ItemAsync(module, elsewhere, otherProject);
 
-        var response = await host.SendAsync(s.Manager, HttpMethod.Post, $"{Risks}/for-projects", new { projectIds = new[] { s.ProjectId, otherProject } });
+        var response = await host.SendAsync(s.Manager, HttpMethod.Post, $"{module.BasePath}/for-projects", new { projectIds = new[] { s.ProjectId, otherProject } });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var risks = (await host.JsonAsync(response)).EnumerateArray().ToList();
-        Assert.Equal([mine], risks.Select(risk => risk.GetProperty("id").GetGuid()));
+        Assert.Equal([mine], (await host.JsonAsync(response)).EnumerateArray().Select(item => item.GetProperty("id").GetGuid()));
     }
 
-    // ---------------------------------------------------------------- the analyze route has no service of its own
-
-    [Fact]
-    public async Task TheAnalyzeRoute_AsksThePermissionToo_BeforeAnythingElse()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task TheAnalyzeRoute_AsksThePermissionToo_BeforeAnythingElse(string name)
     {
-        var s = await SceneAsync();
-        var path = $"{Risks}/analyze?projectId={s.ProjectId}&projectContext=x";
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var path = $"{module.BasePath}/analyze?projectId={s.ProjectId}&projectContext=x";
 
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, path));
         // Allowed, so it reaches the missing analyzer: "not configured", not a refusal.
         Assert.Equal(HttpStatusCode.NotImplemented, await StatusAsync(s.Manager, HttpMethod.Post, path));
     }
 
-    // ---------------------------------------------------------------- one project's differences
-
-    [Fact]
-    public async Task AProjectCanWithholdAPermissionFromARole_AndOnlyThatProjectIsAffected()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AProjectCanWithholdTheModulesDeletePermission_AndOnlyThatProjectIsAffected(string name)
     {
-        var s = await SceneAsync();
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
         var other = await host.ProjectAsync(host.Tenant, s.Manager.Id, s.Owner.Id);
-        var riskHere = await RiskAsync(s.Manager, s.ProjectId);
-        var riskThere = await RiskAsync(s.Manager, other);
+        var here = await ItemAsync(module, s.Manager, s.ProjectId);
+        var there = await ItemAsync(module, s.Manager, other);
 
-        var changed = await host.SendAsync(s.Manager, HttpMethod.Put, $"{Access}/projects/{s.ProjectId}/roles/Manager/overrides",
-            new { cells = new[] { new { permissionName = RiskPermissions.Delete, granted = false } } });
+        var changed = await host.SendAsync(s.Manager, HttpMethod.Put, $"/api/project-management/access/projects/{s.ProjectId}/roles/Manager/overrides",
+            new { cells = new[] { new { permissionName = module.Delete, granted = false } } });
 
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        Assert.Equal(1, (await host.JsonAsync(changed)).GetProperty("overrideCount").GetInt32());
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Delete, $"{Risks}/{riskHere}"));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{Risks}/{riskHere}"));
-        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{Risks}/{riskThere}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{here}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Manager, HttpMethod.Get, $"{module.BasePath}/{here}"));
+        Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Manager, HttpMethod.Delete, $"{module.BasePath}/{there}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task AnUnauthenticatedRequest_IsRefused(string name)
+    {
+        var module = ProjectScopedModules.Named(name);
+        var s = await ProjectRolesScene.CreateAsync(host);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
+    }
+}
+
+/// <summary>
+/// The project-roles API over HTTP: the tenant's templates, a project's differences and who may see or change them. Risk stands in
+/// for any module decided per project.
+/// </summary>
+public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClassFixture<ProjectRolesEnabledHost>
+{
+    private const string Risks = "/api/project-management/risks";
+    private const string Access = "/api/project-management/access";
+
+    private static object NewRisk(Guid tenant, Guid project) =>
+        new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 };
+
+    private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, HttpMethod method, string path, object? body = null) =>
+        (await host.SendAsync(caller, method, path, body)).StatusCode;
+
+    [Fact]
+    public async Task ARisksResponseReports_AreGuardedByTheProjectToo()
+    {
+        var s = await ProjectRolesScene.CreateAsync(host);
+        var created = await host.SendAsync(s.Manager, HttpMethod.Post, Risks, NewRisk(s.Manager.Tenant, s.ProjectId));
+        var riskId = (await host.JsonAsync(created)).GetProperty("id").GetGuid();
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{Risks}/response-submissions?riskId={riskId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}/response-submissions?riskId={riskId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Post, $"{Risks}/response-submissions",
+            new { tenantId = s.Outsider.Tenant, riskId, status = "InProgress" }));
     }
 
     [Fact]
     public async Task APermissionCanBeGivenToARole_AndTakenBackToTheDefault()
     {
-        var s = await SceneAsync();
+        var s = await ProjectRolesScene.CreateAsync(host);
         var create = NewRisk(s.Member.Tenant, s.ProjectId);
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, Risks, create));
 
-        await host.SendAsync(s.Owner, HttpMethod.Put, $"{Access}/projects/{s.ProjectId}/roles/Member/overrides",
+        var changed = await host.SendAsync(s.Owner, HttpMethod.Put, $"{Access}/projects/{s.ProjectId}/roles/Member/overrides",
             new { cells = new[] { new { permissionName = RiskPermissions.Create, granted = true } } });
+        Assert.Equal(1, (await host.JsonAsync(changed)).GetProperty("overrideCount").GetInt32());
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Post, Risks, create));
 
         Assert.Equal(HttpStatusCode.NoContent, await StatusAsync(s.Owner, HttpMethod.Delete, $"{Access}/projects/{s.ProjectId}/overrides"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, Risks, create));
     }
 
-    // ---------------------------------------------------------------- the tenant's template
-
     [Fact]
     public async Task EditingTheTemplate_ChangesWhatARoleMayDoInEveryProjectOfTheOrganization()
     {
         var tenant = await host.NewTenantAsync();
-        var s = await SceneAsync(tenant);
+        var s = await ProjectRolesScene.CreateAsync(host, tenant);
         var admin = await host.UserAsync(tenant, ProjectAccessPermissions.ManageTemplates);
         var create = NewRisk(tenant, s.ProjectId);
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Member, HttpMethod.Post, Risks, create));
@@ -474,7 +588,7 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
     [Fact]
     public async Task OnlySomeoneHoldingTheTemplatePermission_MayReadOrEditTheTemplate()
     {
-        var s = await SceneAsync();
+        var s = await ProjectRolesScene.CreateAsync(host);
 
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Get, $"{Access}/templates"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Manager, HttpMethod.Put, $"{Access}/templates/Member", new { permissionNames = Array.Empty<string>() }));
@@ -483,12 +597,10 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(admin, HttpMethod.Get, $"{Access}/templates"));
     }
 
-    // ---------------------------------------------------------------- who may see and change a project's matrix
-
     [Fact]
     public async Task AMemberMayLookAtTheMatrix_ButNotChangeIt_AndAnOutsiderMayDoNeither()
     {
-        var s = await SceneAsync();
+        var s = await ProjectRolesScene.CreateAsync(host);
         var cells = new { cells = new[] { new { permissionName = RiskPermissions.Delete, granted = false } } };
 
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Member, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}"));
@@ -499,54 +611,57 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
     }
 
     [Fact]
-    public async Task AUnknownRoleOrProject_IsNotFound()
+    public async Task AnUnknownRoleOrProject_IsNotFound_AndAnUnauthenticatedRequestIsRefused()
     {
-        var s = await SceneAsync();
+        var s = await ProjectRolesScene.CreateAsync(host);
 
         Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(s.Owner, HttpMethod.Put, $"{Access}/projects/{s.ProjectId}/roles/Tester/overrides", new { cells = Array.Empty<object>() }));
         Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(s.Owner, HttpMethod.Get, $"{Access}/projects/{Guid.NewGuid()}"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(null, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}"));
     }
 
     [Fact]
     public async Task MyPermissions_ListsWhatTheCallerHoldsInTheProject()
     {
-        var s = await SceneAsync();
+        var s = await ProjectRolesScene.CreateAsync(host);
 
         var mine = (await host.JsonAsync(await host.SendAsync(s.Member, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}/me"))).EnumerateArray()
             .Select(permission => permission.GetString()).ToList();
 
         Assert.Contains(RiskPermissions.View, mine);
+        Assert.Contains(StakeholderPermissions.View, mine);
         Assert.DoesNotContain(RiskPermissions.Create, mine);
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(s.Outsider, HttpMethod.Get, $"{Risks}?projectId={s.ProjectId}"));
         Assert.Empty((await host.JsonAsync(await host.SendAsync(s.Outsider, HttpMethod.Get, $"{Access}/projects/{s.ProjectId}/me"))).EnumerateArray());
     }
 }
 
 /// <summary>
-/// The same host without project roles: nothing changes. Risk is guarded by the organization-wide permissions, and none of the
+/// The same host without project roles: nothing changes. Each module is guarded by the organization-wide permissions, and none of the
 /// project-roles routes exist.
 /// </summary>
 public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host) : IClassFixture<ProjectRolesDisabledHost>
 {
-    private const string Risks = "/api/project-management/risks";
+    public static TheoryData<string> Modules => ProjectScopedModules.Names;
 
     private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, HttpMethod method, string path, object? body = null) =>
         (await host.SendAsync(caller, method, path, body)).StatusCode;
 
-    [Fact]
-    public async Task RiskIsGuardedByTheUsersOwnPermissions_AsItAlwaysWas()
+    [Theory]
+    [MemberData(nameof(Modules))]
+    public async Task TheModuleIsGuardedByTheUsersOwnPermissions_AsItAlwaysWas(string name)
     {
+        var module = ProjectScopedModules.Named(name);
         var manager = await host.UserAsync();
         var projectId = await host.ProjectAsync(host.Tenant, manager.Id, manager.Id);
-        var holder = await host.UserAsync(null, RiskPermissions.View, RiskPermissions.Create);
-        var body = new { tenantId = host.Tenant, projectId, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 };
+        var holder = await host.UserAsync(null, module.View, module.Create);
+        var body = module.NewItem(host.Tenant, projectId);
 
         // Holding the permission is enough, whatever one's part in the project; the project's manager without it is refused.
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Post, Risks, body));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Get, $"{Risks}?projectId={projectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, Risks, body));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Get, $"{Risks}?projectId={projectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Delete, $"{Risks}/{Guid.NewGuid()}"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Post, module.BasePath, body));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, module.BasePath, body));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Delete, $"{module.BasePath}/{Guid.NewGuid()}"));
     }
 
     [Fact]
@@ -559,14 +674,14 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
     }
 
     [Fact]
-    public async Task TheProjectRolesPermissions_AreNotEvenCatalogued()
+    public void TheProjectRolesPermissions_AreNotCatalogued_AndNoScopeIsInForce()
     {
         using var scope = host.ServicesForTests.CreateScope();
 
         var names = scope.ServiceProvider.GetServices<IPermissionCatalog>().SelectMany(c => c.GetPermissions()).Select(p => p.Name).ToList();
+        var scopes = scope.ServiceProvider.GetRequiredService<PermissionScopeMap>();
 
         Assert.DoesNotContain(ProjectAccessPermissions.ManageProject, names);
-        Assert.Contains(RiskPermissions.View, names);
-        await Task.CompletedTask;
+        Assert.All(ProjectScopedModules.All, module => Assert.Equal(PermissionScope.Global, scopes.Of(module.View)));
     }
 }

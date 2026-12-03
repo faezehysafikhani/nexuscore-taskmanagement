@@ -1,6 +1,7 @@
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.StakeholderManagement.Application.Dtos;
 using Nexus.ProjectManagement.StakeholderManagement.Domain;
+using Nexus.ProjectManagement.StakeholderManagement.Permissions;
 using NexusCore.Application.Approvals;
 using NexusCore.SharedKernel.Results;
 
@@ -17,6 +18,11 @@ public sealed class StakeholderService(
 {
     public async Task<Result<IReadOnlyList<StakeholderDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, StakeholderPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<StakeholderDto>>(notAllowed);
+        }
+
         var stakeholders = await repository.ListByProjectAsync(projectId, cancellationToken);
         var settings = await SettingsForAsync([projectId], cancellationToken);
         return Result.Success<IReadOnlyList<StakeholderDto>>(stakeholders.Select(s => ToDto(s, settings)).ToList());
@@ -24,7 +30,8 @@ public sealed class StakeholderService(
 
     public async Task<Result<IReadOnlyList<StakeholderDto>>> ListForProjectsAsync(ListStakeholdersForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose stakeholders the person may see; the others are left out rather than failing the list.
+        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), StakeholderPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<StakeholderDto>>([]);
@@ -39,19 +46,29 @@ public sealed class StakeholderService(
 
     public async Task<Result<StakeholderSettingsDto>> GetSettingsAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, StakeholderPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderSettingsDto>(notAllowed);
+        }
+
         var all = await GetSettingsForProjectsAsync(new StakeholderSettingsForProjectsRequest([projectId]), cancellationToken);
         return all.IsFailure ? Result.Failure<StakeholderSettingsDto>(all.Error) : Result.Success(all.Value!.Single());
     }
 
     public async Task<Result<IReadOnlyList<StakeholderSettingsDto>>> GetSettingsForProjectsAsync(StakeholderSettingsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        var ids = (await ownership.FilterPermittedAsync(request.ProjectIds.Distinct(), StakeholderPermissions.View, cancellationToken)).ToList();
         var stored = await SettingsForAsync(ids, cancellationToken);
         return Result.Success<IReadOnlyList<StakeholderSettingsDto>>(ids.Select(id => SettingsDtoOf(id, stored.GetValueOrDefault(id))).ToList());
     }
 
     public async Task<Result<StakeholderSettingsDto>> SaveSettingsAsync(SaveStakeholderSettingsRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(request.ProjectId, StakeholderPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderSettingsDto>(notAllowed);
+        }
+
         if (await ownership.ManageAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<StakeholderSettingsDto>(denied);
@@ -107,6 +124,11 @@ public sealed class StakeholderService(
 
     public async Task<Result<StakeholderMatrixDto>> GetMatrixAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(projectId, StakeholderPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderMatrixDto>(notAllowed);
+        }
+
         var stakeholders = await repository.ListByProjectAsync(projectId, cancellationToken);
 
         var cells = stakeholders
@@ -133,13 +155,26 @@ public sealed class StakeholderService(
     public async Task<Result<StakeholderDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var stakeholder = await repository.GetByIdAsync(id, cancellationToken);
-        return stakeholder is null
-            ? Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."))
-            : Result.Success(ToDto(stakeholder, await SettingsForAsync([stakeholder.ProjectId], cancellationToken)));
+        if (stakeholder is null)
+        {
+            return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(stakeholder.ProjectId, StakeholderPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(stakeholder, await SettingsForAsync([stakeholder.ProjectId], cancellationToken)));
     }
 
     public async Task<Result<StakeholderDto>> CreateAsync(CreateStakeholderRequest request, CancellationToken cancellationToken)
     {
+        if (await ownership.RequirePermissionAsync(request.ProjectId, StakeholderPermissions.Create, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderDto>(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<StakeholderDto>(denied);
@@ -165,6 +200,11 @@ public sealed class StakeholderService(
         if (stakeholder is null)
         {
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(stakeholder.ProjectId, StakeholderPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
@@ -197,6 +237,11 @@ public sealed class StakeholderService(
             return Result.Failure(Error.NotFound("Stakeholder not found."));
         }
 
+        if (await ownership.RequirePermissionAsync(stakeholder.ProjectId, StakeholderPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -220,6 +265,11 @@ public sealed class StakeholderService(
         if (stakeholder is null)
         {
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
+        }
+
+        if (await ownership.RequirePermissionAsync(stakeholder.ProjectId, StakeholderPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<StakeholderDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)

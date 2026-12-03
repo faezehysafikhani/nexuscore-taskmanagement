@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Nexus.ProjectManagement.Core.Application;
-using Nexus.ProjectManagement.Core.Application.Dtos;
 using Nexus.ProjectManagement.Core.Domain;
 using Nexus.ProjectManagement.RiskManagement.Application;
 using Nexus.ProjectManagement.RiskManagement.Application.Dtos;
@@ -10,7 +9,6 @@ using Nexus.ProjectManagement.RiskManagement.Infrastructure;
 using Nexus.ProjectManagement.RiskManagement.Permissions;
 using NexusCore.Application.Approvals;
 using NexusCore.Application.Identity.Permissions;
-using NexusCore.SharedKernel.Interfaces;
 using NexusCore.SharedKernel.Results;
 
 namespace Nexus.CompositionTests;
@@ -22,33 +20,6 @@ namespace Nexus.CompositionTests;
 public sealed class RiskProjectPermissionTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
-    private static readonly Guid User = Guid.NewGuid();
-
-    private sealed class SignedIn : ICurrentUserContext
-    {
-        public Guid? UserId => User;
-        public Guid? TenantId => Tenant;
-        public string? Email => null;
-        public string? IpAddress => null;
-    }
-
-    private sealed class Resolver(Func<Guid, string, bool> allow) : IProjectPermissionResolver
-    {
-        public Task<bool> HasAsync(Guid projectId, string permission, CancellationToken ct) => Task.FromResult(allow(projectId, permission));
-
-        public Task<IReadOnlySet<string>> ListAsync(Guid projectId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlySet<string>>(RiskPermissions.All.Select(p => p.Name).Where(name => allow(projectId, name)).ToHashSet());
-    }
-
-    private sealed class FakeProjects(params Project[] projects) : IProjectRepository
-    {
-        public Task<Project?> GetByIdAsync(Guid id, CancellationToken ct) => Task.FromResult(projects.SingleOrDefault(p => p.Id == id));
-        public Task<PagedResult<Project>> ListAsync(ListProjectsRequest request, CancellationToken ct) =>
-            Task.FromResult(new PagedResult<Project>(projects, request.PageNumber, request.PageSize, projects.Length));
-        public Task<bool> CodeExistsAsync(Guid tenantId, string code, Guid? excludeId, CancellationToken ct) => Task.FromResult(false);
-        public Task AddAsync(Project project, CancellationToken ct) => Task.CompletedTask;
-        public Task RemoveAsync(Project project, CancellationToken ct) => Task.CompletedTask;
-    }
 
     private sealed class NotConfigured : IApprovalRequester
     {
@@ -66,8 +37,10 @@ public sealed class RiskProjectPermissionTests
         public Project ProjectA { get; } = new(Guid.NewGuid(), Tenant, "A", "A", ProjectType.Waterfall);
         public Project ProjectB { get; } = new(Guid.NewGuid(), Tenant, "B", "B", ProjectType.Waterfall);
 
+        private readonly ProgrammableProjectRoles _roles;
+
         /// <summary>What the project roles allow: (project, permission) -> held. Nothing, until a test says otherwise.</summary>
-        public Func<Guid, string, bool> Allow { get; set; } = (_, _) => false;
+        public Func<Guid, string, bool> Allow { get => _roles.Allow; set => _roles.Allow = value; }
 
         /// <summary>The services under test: they ask the project's roles (or nothing, without a resolver).</summary>
         public RiskService Risks { get; }
@@ -80,9 +53,8 @@ public sealed class RiskProjectPermissionTests
 
         public Fixture(bool withResolver = true, IApprovalRequester? responseApprovals = null)
         {
-            var authorizer = new ProjectOwnershipAuthorizer(
-                new FakeProjects(ProjectA, ProjectB), new SignedIn(), new ProjectOptions(),
-                permissionResolver: withResolver ? new Resolver((project, permission) => Allow(project, permission)) : null);
+            _roles = new ProgrammableProjectRoles(Tenant, ProjectA, ProjectB);
+            var authorizer = _roles.Authorizer(withResolver);
 
             ResponseReports = new RiskResponseSubmissionRepository(Db);
             Seed = new RiskService(new RiskRepository(Db), Db, new NotConfigured(), new RiskSettingsRepository(Db));
@@ -103,30 +75,26 @@ public sealed class RiskProjectPermissionTests
         public async Task<RiskResponseStatus> ResponseStatusOfAsync(Guid riskId) => (await Seed.GetAsync(riskId, default)).Value!.ResponseStatus;
     }
 
-    private static Error? ErrorOf<T>(Result<T> result) => result.IsFailure ? result.Error : null;
-
-    private static Error? ErrorOf(Result result) => result.IsFailure ? result.Error : null;
-
     /// <summary>Every operation of the Risk services that touches one project, with the permission it needs.</summary>
     private static readonly (string Permission, string Name, Func<Fixture, Guid, Task<Error?>> Run)[] Operations =
     [
-        (RiskPermissions.View, "ListByProject", async (f, _) => ErrorOf(await f.Risks.ListByProjectAsync(f.ProjectA.Id, default))),
-        (RiskPermissions.View, "GetMatrix", async (f, _) => ErrorOf(await f.Risks.GetMatrixAsync(f.ProjectA.Id, default))),
-        (RiskPermissions.View, "Get", async (f, risk) => ErrorOf(await f.Risks.GetAsync(risk, default))),
-        (RiskPermissions.View, "GetSettings", async (f, _) => ErrorOf(await f.Risks.GetSettingsAsync(f.ProjectA.Id, default))),
-        (RiskPermissions.View, "ListResponseReports", async (f, risk) => ErrorOf(await f.Responses.ListByRiskAsync(risk, default))),
-        (RiskPermissions.Create, "Create", async (f, _) => ErrorOf(await f.Risks.CreateAsync(
+        (RiskPermissions.View, "ListByProject", async (f, _) => ResultErrors.Of(await f.Risks.ListByProjectAsync(f.ProjectA.Id, default))),
+        (RiskPermissions.View, "GetMatrix", async (f, _) => ResultErrors.Of(await f.Risks.GetMatrixAsync(f.ProjectA.Id, default))),
+        (RiskPermissions.View, "Get", async (f, risk) => ResultErrors.Of(await f.Risks.GetAsync(risk, default))),
+        (RiskPermissions.View, "GetSettings", async (f, _) => ResultErrors.Of(await f.Risks.GetSettingsAsync(f.ProjectA.Id, default))),
+        (RiskPermissions.View, "ListResponseReports", async (f, risk) => ResultErrors.Of(await f.Responses.ListByRiskAsync(risk, default))),
+        (RiskPermissions.Create, "Create", async (f, _) => ResultErrors.Of(await f.Risks.CreateAsync(
             new CreateRiskRequest(Tenant, f.ProjectA.Id, "New risk", 2, 2, 2, null, null), default))),
-        (RiskPermissions.Edit, "Update", async (f, risk) => ErrorOf(await f.Risks.UpdateAsync(
+        (RiskPermissions.Edit, "Update", async (f, risk) => ResultErrors.Of(await f.Risks.UpdateAsync(
             risk, new UpdateRiskRequest("Changed", 2, 2, 2, null, null), default))),
-        (RiskPermissions.Edit, "ChangeResponseStatus", async (f, risk) => ErrorOf(await f.Risks.ChangeResponseStatusAsync(
+        (RiskPermissions.Edit, "ChangeResponseStatus", async (f, risk) => ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(
             risk, new ChangeRiskResponseStatusRequest(RiskResponseStatus.InProgress), default))),
-        (RiskPermissions.Edit, "SaveSettings", async (f, _) => ErrorOf(await f.Risks.SaveSettingsAsync(
+        (RiskPermissions.Edit, "SaveSettings", async (f, _) => ResultErrors.Of(await f.Risks.SaveSettingsAsync(
             new SaveRiskSettingsRequest(Tenant, f.ProjectA.Id, null, null), default))),
-        (RiskPermissions.Submit, "SubmitForApproval", async (f, risk) => ErrorOf(await f.Risks.SubmitForApprovalAsync(risk, default))),
-        (RiskPermissions.SubmitResponse, "SubmitResponse", async (f, risk) => ErrorOf(await f.Responses.SubmitAsync(
+        (RiskPermissions.Submit, "SubmitForApproval", async (f, risk) => ResultErrors.Of(await f.Risks.SubmitForApprovalAsync(risk, default))),
+        (RiskPermissions.SubmitResponse, "SubmitResponse", async (f, risk) => ResultErrors.Of(await f.Responses.SubmitAsync(
             new SubmitRiskResponseRequest(Tenant, risk, RiskResponseStatus.InProgress, null), default))),
-        (RiskPermissions.Delete, "Delete", async (f, risk) => ErrorOf(await f.Risks.DeleteAsync(risk, default)))
+        (RiskPermissions.Delete, "Delete", async (f, risk) => ResultErrors.Of(await f.Risks.DeleteAsync(risk, default)))
     ];
 
     // ---------------------------------------------------------------- the declaration
@@ -195,8 +163,8 @@ public sealed class RiskProjectPermissionTests
         f.Allow = (project, _) => project == f.ProjectB.Id;
         var risk = await f.ApprovedRiskAsync(f.ProjectA);
 
-        Assert.Equal(ProjectErrors.PermissionDenied, ErrorOf(await f.Risks.GetAsync(risk, default)));
-        Assert.Equal(ProjectErrors.PermissionDenied, ErrorOf(await f.Risks.CreateAsync(
+        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.GetAsync(risk, default)));
+        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.CreateAsync(
             new CreateRiskRequest(Tenant, f.ProjectA.Id, "New risk", 2, 2, 2, null, null), default)));
         Assert.True((await f.Risks.CreateAsync(new CreateRiskRequest(Tenant, f.ProjectB.Id, "New risk", 2, 2, 2, null, null), default)).IsSuccess);
     }
@@ -248,7 +216,7 @@ public sealed class RiskProjectPermissionTests
         Assert.True(report.IsSuccess);
         Assert.Equal(RiskResponseStatus.InProgress, await f.ResponseStatusOfAsync(risk));
         // Reporting is not editing: the same person still cannot change the status directly.
-        Assert.Equal(ProjectErrors.PermissionDenied, ErrorOf(await f.Risks.ChangeResponseStatusAsync(
+        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(
             risk, new ChangeRiskResponseStatusRequest(RiskResponseStatus.Completed), default)));
     }
 
@@ -278,8 +246,8 @@ public sealed class RiskProjectPermissionTests
         var risk = await f.ApprovedRiskAsync(f.ProjectA);
         var inProgress = new ChangeRiskResponseStatusRequest(RiskResponseStatus.InProgress);
 
-        Assert.Equal(ProjectErrors.PermissionDenied, ErrorOf(await f.Risks.ChangeResponseStatusAsync(risk, inProgress, default)));
-        Assert.Null(ErrorOf(await f.Risks.ApplyVerifiedResponseStatusAsync(risk, inProgress, default)));
+        Assert.Equal(ProjectErrors.PermissionDenied, ResultErrors.Of(await f.Risks.ChangeResponseStatusAsync(risk, inProgress, default)));
+        Assert.Null(ResultErrors.Of(await f.Risks.ApplyVerifiedResponseStatusAsync(risk, inProgress, default)));
         Assert.Equal(RiskResponseStatus.InProgress, await f.ResponseStatusOfAsync(risk));
     }
 
