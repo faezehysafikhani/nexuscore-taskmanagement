@@ -1,8 +1,10 @@
 using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Documents.Application.Dtos;
 using Nexus.ProjectManagement.Documents.Domain;
+using Nexus.ProjectManagement.Documents.Permissions;
 using NexusCore.Application.Approvals;
 using NexusCore.Application.Files;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.SharedKernel.Interfaces;
 using NexusCore.SharedKernel.Results;
 
@@ -15,11 +17,13 @@ public sealed class ProjectDocumentService(
     IApprovalRequester approvalRequester,
     ICurrentUserContext currentUser,
     IUploadPolicyReader uploadPolicy,
-    IProjectOwnershipAuthorizer? ownership = null) : IProjectDocumentService
+    IProjectOwnershipAuthorizer? ownership = null,
+    IScopedPermissionAuthorizer? permissions = null) : IProjectDocumentService
 {
     public async Task<Result<IReadOnlyList<ProjectDocumentDto>>> ListForProjectsAsync(ListProjectDocumentsForProjectsRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.ProjectIds.Distinct().ToList();
+        // Only the projects whose documents the person may see; the others are left out rather than failing the list.
+        var ids = (await permissions.FilterAsync(PermissionScope.Project, request.ProjectIds.Distinct(), ProjectDocumentPermissions.View, cancellationToken)).ToList();
         if (ids.Count == 0)
         {
             return Result.Success<IReadOnlyList<ProjectDocumentDto>>([]);
@@ -45,6 +49,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure<IReadOnlyList<ProjectDocumentDto>>(Error.Unauthorized());
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, projectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ProjectDocumentDto>>(notAllowed);
+        }
+
         var documents = await repository.ListByProjectAsync(tenantId, projectId, cancellationToken);
         return Result.Success<IReadOnlyList<ProjectDocumentDto>>(documents.Select(ToDto).ToList());
     }
@@ -52,13 +61,26 @@ public sealed class ProjectDocumentService(
     public async Task<Result<ProjectDocumentDto>> GetAsync(Guid id, CancellationToken cancellationToken)
     {
         var document = await FindAsync(id, cancellationToken);
-        return document is null
-            ? Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."))
-            : Result.Success(ToDto(document));
+        if (document is null)
+        {
+            return Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectDocumentDto>(notAllowed);
+        }
+
+        return Result.Success(ToDto(document));
     }
 
     public async Task<Result<ProjectDocumentDto>> UploadAsync(UploadProjectDocumentRequest request, Stream content, CancellationToken cancellationToken)
     {
+        if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, ProjectDocumentPermissions.Upload, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectDocumentDto>(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentDto>(denied);
@@ -99,6 +121,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Edit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectDocumentDto>(notAllowed);
+        }
+
         if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentDto>(denied);
@@ -128,6 +155,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure<(Stream, string, string)>(Error.NotFound("Document not found."));
         }
 
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<(Stream, string, string)>(notAllowed);
+        }
+
         var content = await fileStorage.OpenReadAsync(document.StorageKey, cancellationToken);
         if (content is null)
         {
@@ -143,6 +175,11 @@ public sealed class ProjectDocumentService(
         if (document is null)
         {
             return Result.Failure(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Delete, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure(notAllowed);
         }
 
         if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
@@ -166,10 +203,15 @@ public sealed class ProjectDocumentService(
 
     public async Task<Result<IReadOnlyList<ProjectDocumentVersionDto>>> ListVersionsAsync(Guid documentId, CancellationToken cancellationToken)
     {
-        var document = await repository.GetByIdAsync(documentId, cancellationToken);
+        var document = await FindAsync(documentId, cancellationToken);
         if (document is null)
         {
             return Result.Failure<IReadOnlyList<ProjectDocumentVersionDto>>(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<IReadOnlyList<ProjectDocumentVersionDto>>(notAllowed);
         }
 
         var versions = await repository.ListVersionsAsync(documentId, cancellationToken);
@@ -184,10 +226,15 @@ public sealed class ProjectDocumentService(
     public async Task<Result<ProjectDocumentVersionDto>> UploadVersionAsync(
         Guid documentId, UploadProjectDocumentVersionRequest request, Stream content, CancellationToken cancellationToken)
     {
-        var document = await repository.GetByIdAsync(documentId, cancellationToken);
+        var document = await FindAsync(documentId, cancellationToken);
         if (document is null)
         {
             return Result.Failure<ProjectDocumentVersionDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Upload, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectDocumentVersionDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
@@ -230,10 +277,15 @@ public sealed class ProjectDocumentService(
     public async Task<Result<(Stream Content, string FileName, string ContentType)>> DownloadVersionAsync(
         Guid documentId, int versionNumber, CancellationToken cancellationToken)
     {
-        var document = await repository.GetByIdAsync(documentId, cancellationToken);
+        var document = await FindAsync(documentId, cancellationToken);
         if (document is null)
         {
             return Result.Failure<(Stream, string, string)>(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<(Stream, string, string)>(notAllowed);
         }
 
         var versions = await repository.ListVersionsAsync(documentId, cancellationToken);
@@ -265,6 +317,11 @@ public sealed class ProjectDocumentService(
         if (document is null)
         {
             return Result.Failure<ProjectDocumentDto>(Error.NotFound("Document not found."));
+        }
+
+        if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Submit, cancellationToken) is { } notAllowed)
+        {
+            return Result.Failure<ProjectDocumentDto>(notAllowed);
         }
 
         if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)

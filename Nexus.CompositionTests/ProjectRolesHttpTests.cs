@@ -30,6 +30,10 @@ using Nexus.ProjectManagement.Deliverables.Domain;
 using Nexus.ProjectManagement.Deliverables.Endpoints;
 using Nexus.ProjectManagement.Deliverables.Infrastructure;
 using Nexus.ProjectManagement.Deliverables.Permissions;
+using Nexus.ProjectManagement.Documents;
+using Nexus.ProjectManagement.Documents.Endpoints;
+using Nexus.ProjectManagement.Documents.Infrastructure;
+using Nexus.ProjectManagement.Documents.Permissions;
 using Nexus.ProjectManagement.Kpi;
 using Nexus.ProjectManagement.Kpi.Endpoints;
 using Nexus.ProjectManagement.Kpi.Infrastructure;
@@ -110,6 +114,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProjectDeliverablesInfrastructure(configuration);
         builder.Services.AddProjectKpi();
         builder.Services.AddProjectKpiInfrastructure(configuration);
+        builder.Services.AddProjectDocuments();
+        builder.Services.AddProjectDocumentsInfrastructure(configuration);
         builder.Services.AddProjectAccess(configuration);
         builder.Services.AddProjectAccessInfrastructure(configuration);
 
@@ -120,6 +126,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         UseInMemory<StakeholderManagementDbContext>(builder.Services);
         UseInMemory<DeliverablesDbContext>(builder.Services);
         UseInMemory<KpiDbContext>(builder.Services);
+        UseInMemory<ProjectDocumentsDbContext>(builder.Services);
         if (ProjectAccessEnabled)
         {
             UseInMemory<ProjectAccessDbContext>(builder.Services);
@@ -150,6 +157,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         _app.MapStakeholderEndpoints();
         _app.MapDeliverableEndpoints();
         _app.MapKpiEndpoints();
+        _app.MapProjectDocumentEndpoints();
         if (ProjectAccessEnabled)
         {
             _app.MapProjectAccessEndpoints();
@@ -260,7 +268,12 @@ public abstract class ProjectRolesHost : IAsyncLifetime
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", caller.Token);
         }
 
-        request.Content = body is null ? null : JsonContent.Create(body);
+        request.Content = body switch
+        {
+            null => null,
+            HttpContent content => content,
+            _ => JsonContent.Create(body)
+        };
         return await _client.SendAsync(request);
     }
 
@@ -298,7 +311,10 @@ public enum ProjectModuleRoutes
 /// <c>/for-projects</c>, <c>/{id}/submit-for-approval</c> and <c>/analyze</c>. Migrating another module adds one entry to
 /// <see cref="ProjectScopedModules.All"/>.
 /// </summary>
-/// <param name="NewItem">The body that creates an item in a project: (host, tenant, project). It may put what the item needs in place first.</param>
+/// <summary>What creates an item: the body (JSON, or any <see cref="HttpContent"/> such as an upload) and a query string for the base route.</summary>
+public sealed record ItemRequest(object Body, string Query = "");
+
+/// <param name="NewItem">What creates an item in a project: (host, tenant, project). It may put what the item needs in place first.</param>
 public sealed record ProjectScopedModule(
     string Name,
     string BasePath,
@@ -306,7 +322,7 @@ public sealed record ProjectScopedModule(
     string Create,
     string Edit,
     string Delete,
-    Func<ProjectRolesHost, Guid, Guid, Task<object>> NewItem,
+    Func<ProjectRolesHost, Guid, Guid, Task<ItemRequest>> NewItem,
     object UpdateItem,
     ProjectModuleRoutes Routes)
 {
@@ -323,7 +339,20 @@ public sealed record ProjectScopedModule(
     /// </summary>
     public required IReadOnlyList<string> KnownRoutes { get; init; }
 
+    /// <summary>
+    /// The module's other routes on one item, relative to <see cref="BasePath"/>: (project, item) -> (method, path, body). They are exercised
+    /// with the rest, so each must ask the project's roles too.
+    /// </summary>
+    public Func<Guid, Guid, IEnumerable<(HttpMethod Method, string Path, object? Body)>>? ExtraRoutes { get; init; }
+
     public bool Has(ProjectModuleRoutes route) => (Routes & route) == route;
+
+    /// <summary>The route and body that create an item in the project.</summary>
+    public async Task<(string Path, object Body)> CreateRequestAsync(ProjectRolesHost host, Guid tenant, Guid project)
+    {
+        var item = await NewItem(host, tenant, project);
+        return (BasePath + item.Query, item.Body);
+    }
 
     public override string ToString() => Name;
 }
@@ -334,7 +363,7 @@ public static class ProjectScopedModules
     [
         new("Risk", "/api/project-management/risks",
             RiskPermissions.View, RiskPermissions.Create, RiskPermissions.Edit, RiskPermissions.Delete,
-            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 }),
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new { tenantId = tenant, projectId = project, description = "Supplier delay", probabilityScore = 3, severityScore = 3, impactScore = 3 })),
             new { description = "Changed", probabilityScore = 2, severityScore = 2, impactScore = 2 },
             ProjectModuleRoutes.All)
         {
@@ -348,7 +377,7 @@ public static class ProjectScopedModules
         },
         new("Stakeholder", "/api/project-management/stakeholders",
             StakeholderPermissions.View, StakeholderPermissions.Create, StakeholderPermissions.Edit, StakeholderPermissions.Delete,
-            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, name = "Supplier", isInternal = false, power = "High", interest = "High" }),
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new { tenantId = tenant, projectId = project, name = "Supplier", isInternal = false, power = "High", interest = "High" })),
             new { name = "Changed", isInternal = false, power = "Low", interest = "Low" },
             ProjectModuleRoutes.All)
         {
@@ -361,7 +390,7 @@ public static class ProjectScopedModules
         },
         new("Deliverables", "/api/project-management/deliverables",
             DeliverablePermissions.View, DeliverablePermissions.Create, DeliverablePermissions.Edit, DeliverablePermissions.Delete,
-            (_, tenant, project) => Task.FromResult<object>(new { tenantId = tenant, projectId = project, title = "Design document" }),
+            (_, tenant, project) => Task.FromResult(new ItemRequest(new { tenantId = tenant, projectId = project, title = "Design document" })),
             new { title = "Changed" },
             ProjectModuleRoutes.None)
         {
@@ -370,17 +399,47 @@ public static class ProjectScopedModules
         },
         new("Kpi", "/api/project-management/kpis",
             KpiPermissions.View, KpiPermissions.Create, KpiPermissions.Edit, KpiPermissions.Delete,
-            async (host, tenant, project) => new
+            async (host, tenant, project) => new ItemRequest(new
             {
                 tenantId = tenant, projectId = project, deliverableId = await host.DeliverableAsync(tenant, project),
                 type = "Lag", description = "On time", targetValue = 95,
-            },
+            }),
             new { description = "Changed", targetValue = 90 },
             ProjectModuleRoutes.Delete)
         {
             KnownRoutes = ["GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}"],
         },
+        new("Documents", "/api/project-management/documents",
+            ProjectDocumentPermissions.View, ProjectDocumentPermissions.Upload, ProjectDocumentPermissions.Edit, ProjectDocumentPermissions.Delete,
+            (_, _, project) => Task.FromResult(new ItemRequest(PdfUpload(), $"?projectId={project}&description=Charter&documentType=Report")),
+            new { description = "Changed", documentType = "Letter" },
+            ProjectModuleRoutes.Delete | ProjectModuleRoutes.ForProjects | ProjectModuleRoutes.Submit)
+        {
+            ExtraRoutes = (project, id) =>
+            [
+                (HttpMethod.Get, $"/{id}/download", null),
+                (HttpMethod.Get, $"/{id}/versions", null),
+                (HttpMethod.Post, $"/{id}/versions", PdfUpload()),
+                (HttpMethod.Get, $"/{id}/versions/1/download", null),
+                (HttpMethod.Get, $"/{id}/summary", null),
+                (HttpMethod.Get, $"/{id}/relevance?projectId={project}", null),
+            ],
+            KnownRoutes =
+            [
+                "GET /", "POST /", "GET /{id:guid}", "PUT /{id:guid}", "DELETE /{id:guid}", "POST /{id:guid}/submit-for-approval", "POST /for-projects",
+                "GET /{id:guid}/download", "GET /{id:guid}/versions", "POST /{id:guid}/versions", "GET /{id:guid}/versions/{versionNumber:int}/download",
+                "GET /{id:guid}/summary", "GET /{id:guid}/relevance",
+            ],
+        },
     ];
+
+    /// <summary>A small PDF as the form an upload route takes.</summary>
+    private static MultipartFormDataContent PdfUpload()
+    {
+        var file = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes("%PDF-1.4 charter"));
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        return new MultipartFormDataContent { { file, "file", "charter.pdf" } };
+    }
 
     public static TheoryData<string> Names => NamesWith(ProjectModuleRoutes.None);
 
@@ -430,17 +489,19 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
 
     private async Task<Guid> ItemAsync(ProjectScopedModule module, PmCaller by, Guid project)
     {
-        var created = await host.SendAsync(by, HttpMethod.Post, module.BasePath, await module.NewItem(host, by.Tenant, project));
+        var (path, body) = await module.CreateRequestAsync(host, by.Tenant, project);
+        var created = await host.SendAsync(by, HttpMethod.Post, path, body);
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         return (await host.JsonAsync(created)).GetProperty("id").GetGuid();
     }
 
     /// <summary>Every route of the module that touches one existing item or the project, with the status a refused caller gets: all 403.</summary>
-    private IEnumerable<(HttpMethod Method, string Path, object? Body)> GuardedRoutes(ProjectScopedModule module, PmCaller caller, Guid project, Guid id, object newItem)
+    private IEnumerable<(HttpMethod Method, string Path, object? Body)> GuardedRoutes(
+        ProjectScopedModule module, PmCaller caller, Guid project, Guid id, (string Path, object Body) newItem)
     {
         yield return (HttpMethod.Get, $"{module.BasePath}?projectId={project}", null);
         yield return (HttpMethod.Get, $"{module.BasePath}/{id}", null);
-        yield return (HttpMethod.Post, module.BasePath, newItem);
+        yield return (HttpMethod.Post, newItem.Path, newItem.Body);
         yield return (HttpMethod.Put, $"{module.BasePath}/{id}", module.UpdateItem);
         if (module.StatusChange is { } status)
         {
@@ -466,6 +527,11 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         if (module.Has(ProjectModuleRoutes.Analyze))
         {
             yield return (HttpMethod.Post, $"{module.BasePath}/analyze?projectId={project}&projectContext=x", null);
+        }
+
+        foreach (var (method, path, body) in module.ExtraRoutes?.Invoke(project, id) ?? [])
+        {
+            yield return (method, module.BasePath + path, body);
         }
 
         if (module.Has(ProjectModuleRoutes.Delete))
@@ -498,7 +564,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
-        var newItem = await module.NewItem(host, s.Manager.Tenant, s.ProjectId);
+        var newItem = await module.CreateRequestAsync(host, s.Manager.Tenant, s.ProjectId);
 
         foreach (var (method, path, body) in GuardedRoutes(module, s.Manager, s.ProjectId, id, newItem))
         {
@@ -515,7 +581,9 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, module.BasePath, await module.NewItem(host, s.Owner.Tenant, s.ProjectId)));
+        var (path, body) = await module.CreateRequestAsync(host, s.Owner.Tenant, s.ProjectId);
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(s.Owner, HttpMethod.Post, path, body));
     }
 
     [Theory]
@@ -525,12 +593,14 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
-        var newItem = await module.NewItem(host, s.Member.Tenant, s.ProjectId);
+        var newItem = await module.CreateRequestAsync(host, s.Member.Tenant, s.ProjectId);
 
         foreach (var (method, path, body) in GuardedRoutes(module, s.Member, s.ProjectId, id, newItem))
         {
-            var expected = method == HttpMethod.Get ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
-            Assert.True(expected == await StatusAsync(s.Member, method, path, body), $"{method} {path}");
+            var status = await StatusAsync(s.Member, method, path, body);
+            Assert.True(
+                method == HttpMethod.Get ? status is HttpStatusCode.OK or HttpStatusCode.NotImplemented : status == HttpStatusCode.Forbidden,
+                $"{method} {path}: {status}");
         }
     }
 
@@ -541,7 +611,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var module = ProjectScopedModules.Named(name);
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
-        var newItem = await module.NewItem(host, s.Outsider.Tenant, s.ProjectId);
+        var newItem = await module.CreateRequestAsync(host, s.Outsider.Tenant, s.ProjectId);
 
         foreach (var (method, path, body) in GuardedRoutes(module, s.Outsider, s.ProjectId, id, newItem))
         {
@@ -557,7 +627,7 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var s = await ProjectRolesScene.CreateAsync(host);
         var id = await ItemAsync(module, s.Manager, s.ProjectId);
         var claimOnly = await host.UserAsync(null, module.View, module.Create, module.Edit, module.Delete);
-        var newItem = await module.NewItem(host, claimOnly.Tenant, s.ProjectId);
+        var newItem = await module.CreateRequestAsync(host, claimOnly.Tenant, s.ProjectId);
 
         foreach (var (method, path, body) in GuardedRoutes(module, claimOnly, s.ProjectId, id, newItem))
         {
@@ -589,7 +659,8 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var foreignAdmin = await host.UserAsync(otherTenant, ProjectPermissions.ManageAll);
 
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Get, $"{module.BasePath}?projectId={s.ProjectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, module.BasePath, await module.NewItem(host, otherTenant, s.ProjectId)));
+        var (path, body) = await module.CreateRequestAsync(host, otherTenant, s.ProjectId);
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(foreignAdmin, HttpMethod.Post, path, body));
     }
 
     [Theory]
@@ -601,8 +672,11 @@ public sealed class ProjectScopedModuleHttpTests(ProjectRolesEnabledHost host) :
         var admin = await host.UserAsync(null, ProjectPermissions.ManageAll);
         var nowhere = Guid.NewGuid();
 
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, module.BasePath, await module.NewItem(host, anyone.Tenant, nowhere)));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, module.BasePath, await module.NewItem(host, admin.Tenant, nowhere)));
+        var byAnyone = await module.CreateRequestAsync(host, anyone.Tenant, nowhere);
+        var byAdmin = await module.CreateRequestAsync(host, admin.Tenant, nowhere);
+
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(anyone, HttpMethod.Post, byAnyone.Path, byAnyone.Body));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(admin, HttpMethod.Post, byAdmin.Path, byAdmin.Body));
     }
 
     [Theory]
@@ -798,12 +872,13 @@ public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host)
         var manager = await host.UserAsync();
         var projectId = await host.ProjectAsync(host.Tenant, manager.Id, manager.Id);
         var holder = await host.UserAsync(null, module.View, module.Create);
-        var body = await module.NewItem(host, host.Tenant, projectId);
+        var byHolder = await module.CreateRequestAsync(host, host.Tenant, projectId);
+        var byManager = await module.CreateRequestAsync(host, host.Tenant, projectId);
 
         // Holding the permission is enough, whatever one's part in the project; the project's manager without it is refused.
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Post, module.BasePath, body));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Post, byHolder.Path, byHolder.Body));
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(holder, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, module.BasePath, body));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Post, byManager.Path, byManager.Body));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(manager, HttpMethod.Get, $"{module.BasePath}?projectId={projectId}"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(holder, HttpMethod.Put, $"{module.BasePath}/{Guid.NewGuid()}", module.UpdateItem));
     }

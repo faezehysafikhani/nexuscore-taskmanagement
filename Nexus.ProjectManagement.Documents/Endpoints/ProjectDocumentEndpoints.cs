@@ -7,6 +7,8 @@ using Nexus.ProjectManagement.Documents.Application.Dtos;
 using Nexus.ProjectManagement.Documents.Domain;
 using Nexus.ProjectManagement.Documents.Permissions;
 using NexusCore.Application.Common;
+using NexusCore.SharedKernel.Results;
+using NexusCore.Application.Identity.Permissions;
 using NexusCore.Application.Files;
 using NexusCore.Application.Security.RateLimiting;
 using NexusCore.SharedKernel.Interfaces;
@@ -102,8 +104,14 @@ public static class ProjectDocumentEndpoints
                 (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(ProjectDocumentPermissions.Submit);
 
-        group.MapGet("/{id:guid}/summary", async (Guid id, [FromServices] IDocumentSummaryGenerator? generator, CancellationToken cancellationToken) =>
+        group.MapGet("/{id:guid}/summary", async (Guid id, [FromServices] IDocumentSummaryGenerator? generator, IProjectDocumentService service, CancellationToken cancellationToken) =>
             {
+                // This route has no service of its own: reading the document asks the project's roles (and finds it in the caller's organization).
+                if (await service.GetAsync(id, cancellationToken) is { IsFailure: true } notReadable)
+                {
+                    return notReadable.ToApiResult();
+                }
+
                 if (generator is null)
                 {
                     return Results.Problem("AI document summary is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);
@@ -113,8 +121,21 @@ public static class ProjectDocumentEndpoints
             })
             .RequireAuthorization(ProjectDocumentPermissions.View);
 
-        group.MapGet("/{id:guid}/relevance", async (Guid id, Guid projectId, [FromServices] IDocumentRelevanceAnalyzer? analyzer, CancellationToken cancellationToken) =>
+        group.MapGet("/{id:guid}/relevance", async (
+                Guid id, Guid projectId, [FromServices] IDocumentRelevanceAnalyzer? analyzer, [FromServices] IScopedPermissionAuthorizer? permissions,
+                IProjectDocumentService service, CancellationToken cancellationToken) =>
             {
+                // No service of its own: the document must be readable, and so must the project it is weighed against.
+                if (await service.GetAsync(id, cancellationToken) is { IsFailure: true } notReadable)
+                {
+                    return notReadable.ToApiResult();
+                }
+
+                if (await permissions.RequireAsync(PermissionScope.Project, projectId, ProjectDocumentPermissions.View, cancellationToken) is { } notAllowed)
+                {
+                    return Result.Failure(notAllowed).ToApiResult();
+                }
+
                 if (analyzer is null)
                 {
                     return Results.Problem("AI document relevance analysis is not configured for this deployment.", statusCode: StatusCodes.Status501NotImplemented);
