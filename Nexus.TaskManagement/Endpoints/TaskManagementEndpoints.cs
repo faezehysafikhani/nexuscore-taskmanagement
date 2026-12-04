@@ -31,6 +31,7 @@ public static class TaskManagementEndpoints
         if (On(app, CommercialFeature.CustomStatuses)) app.MapTaskStatusEndpoints();
         app.MapTaskPlanningEndpoints();
         app.MapTaskExtrasEndpoints();
+        app.MapTaskInsightsEndpoints();
         if (On(app, CommercialFeature.Timesheets)) app.MapTimesheetEndpoints();
         if (On(app, CommercialFeature.Automation)) app.MapAutomationEndpoints();
         if (On(app, CommercialFeature.Webhooks)) app.MapWebhookEndpoints();

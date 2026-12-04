@@ -41,11 +41,16 @@ public static class CommercialFeature
     public const string ReportSubscriptions = "ReportSubscriptions";
     public const string Retention = "Retention";
 
+    // Insights for managers (read-only views over data the module already keeps)
+    public const string ExecutiveDashboard = "ExecutiveDashboard";
+    public const string AuditTrail = "AuditTrail";
+
     public static readonly IReadOnlyList<string> All =
     [
         Sso, Mfa, PasswordPolicy, ServiceAccounts, GuestAccounts, LdapSync, MoreSmsProviders, LongerSessions, Offboarding,
         CustomStatuses, TaskReview, Timesheets, TaskTemplates, TaskImport, TaskPlanning, BulkActions, WorkTypes, Handoff, Archive,
         Automation, Sla, Webhooks, Membership, ReportSubscriptions, Retention,
+        ExecutiveDashboard, AuditTrail,
     ];
 }
 

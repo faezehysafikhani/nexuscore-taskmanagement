@@ -70,6 +70,9 @@ public static class DependencyInjection
         // Task history is served from NexusCore's AuditLog, so this one lives in
         // Infrastructure where NexusCoreDbContext is reachable.
         services.AddScoped<ITaskActivityService, TaskActivityService>();
+        // Read-only manager insights; their routes exist only where the host turns the feature on.
+        services.AddScoped<Nexus.TaskManagement.Application.Insights.ITaskInsightsService, TaskInsightsService>();
+        services.AddScoped<Nexus.TaskManagement.Application.Insights.ITaskAuditFeed, TaskAuditFeed>();
 
         services.Configure<TaskSmsOptions>(configuration.GetSection(TaskSmsOptions.SectionName));
         services.Configure<RecurrenceOptions>(configuration.GetSection(RecurrenceOptions.SectionName));
