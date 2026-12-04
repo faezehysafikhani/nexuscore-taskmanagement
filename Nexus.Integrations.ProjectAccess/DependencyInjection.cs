@@ -27,6 +27,7 @@ public static class DependencyInjection
         services.AddSingleton<ProjectScopedPermissions>();
         services.AddScoped<ProjectPermissionResolver>();
         services.AddScoped<IScopedPermissionDecider>(provider => provider.GetRequiredService<ProjectPermissionResolver>());
+        services.AddScoped<IItemResponsibleValidator, ProjectResponsibleValidator>();
         services.AddScoped<IProjectAccessService, ProjectAccessService>();
         services.AddScoped<IProjectDeletionParticipant, ProjectAccessProjectDeletionParticipant>();
 

@@ -15,7 +15,8 @@ public sealed class ActivityService(
     IApprovalRequester approvalRequester,
     IPlatformService platformService,
     WaterfallOptions? options = null,
-    IScopedPermissionAuthorizer? permissions = null) : IActivityService
+    IScopedPermissionAuthorizer? permissions = null,
+    IItemResponsibleValidator? responsibleValidator = null) : IActivityService
 {
     public async Task<Result<IReadOnlyList<ActivityDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -54,6 +55,11 @@ public sealed class ActivityService(
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result.Failure<ActivityDto>(Error.Validation("Name is required."));
+        }
+
+        if (responsibleValidator is not null && await responsibleValidator.CheckAsync(request.ProjectId, request.ResponsibleUserId, cancellationToken) is { } badResponsible)
+        {
+            return Result.Failure<ActivityDto>(badResponsible);
         }
 
         if (options?.ValidateActivityHierarchy == true)
@@ -106,6 +112,13 @@ public sealed class ActivityService(
         if (request.ParentActivityId == id)
         {
             return Result.Failure<ActivityDto>(Error.Validation("An activity cannot be its own parent."));
+        }
+
+        // Only a changed responsible person is checked, so editing other fields keeps working on activities assigned before this rule.
+        if (request.ResponsibleUserId != activity.ResponsibleUserId && responsibleValidator is not null
+            && await responsibleValidator.CheckAsync(activity.ProjectId, request.ResponsibleUserId, cancellationToken) is { } badResponsible)
+        {
+            return Result.Failure<ActivityDto>(badResponsible);
         }
 
         // Only a changed parent needs checking; editing other fields must keep working on

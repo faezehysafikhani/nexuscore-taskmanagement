@@ -59,7 +59,21 @@ public sealed class ProjectPermissionResolver(
         }
 
         return currentUser.UserId is { } userId && item.ResponsibleUserId == userId && scoped.ForResponsible.Contains(permission)
-            && (await ListResponsibleAsync(projectId, cancellationToken)).Contains(permission);
+            && (await ListResponsibleAsync(projectId, cancellationToken)).Contains(permission)
+            && await IsOnProjectAsync(projectId, userId, cancellationToken);
+    }
+
+    /// <summary>Being named responsible only counts for someone on the project (owner, manager, team member); anyone else named by mistake gets nothing.</summary>
+    private async Task<bool> IsOnProjectAsync(Guid projectId, Guid userId, CancellationToken cancellationToken)
+    {
+        var project = await projects.GetByIdAsync(projectId, cancellationToken);
+        if (project is null)
+        {
+            return false;
+        }
+
+        return userId == project.OwnerUserId || userId == project.ManagerUserId
+            || (membership is not null && (await membership.ListProjectIdsForUserAsync(project.TenantId, userId, cancellationToken)).Contains(projectId));
     }
 
     private readonly Dictionary<Guid, IReadOnlySet<string>> _heldAsResponsible = [];

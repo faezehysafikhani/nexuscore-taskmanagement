@@ -491,6 +491,16 @@ public sealed class ProjectRoleAccessTests
     }
 
     [Fact]
+    public async Task NamedResponsibleButNotOnTheProject_HoldsNothingInTheItem()
+    {
+        using var db = NewDatabase();
+        var project = NewProject();
+        var stranger = As(db, project, Another, catalog: WithItemPermission).Resolver;
+
+        Assert.False(await stranger.HasAsync(project.Id, Report, new ScopedItem(Another), default));
+    }
+
+    [Fact]
     public async Task TheResponsibleRoleHasCellsOnlyForPermissionsThatApplyToIt()
     {
         using var db = NewDatabase();

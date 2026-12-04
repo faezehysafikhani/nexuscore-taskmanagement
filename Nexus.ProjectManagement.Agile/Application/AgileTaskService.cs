@@ -14,7 +14,8 @@ public sealed class AgileTaskService(
     ISprintRepository sprintRepository,
     IAgileChecklistRepository checklistRepository,
     SprintTracker sprintTracker,
-    IScopedPermissionAuthorizer? permissions = null) : IAgileTaskService
+    IScopedPermissionAuthorizer? permissions = null,
+    IItemResponsibleValidator? responsibleValidator = null) : IAgileTaskService
 {
     public async Task<Result<IReadOnlyList<AgileTaskDto>>> ListByProjectAsync(Guid projectId, int? sprintNumber, CancellationToken cancellationToken)
     {
@@ -67,6 +68,11 @@ public sealed class AgileTaskService(
             return Result.Failure<AgileTaskDto>(Error.Validation("Title is required."));
         }
 
+        if (responsibleValidator is not null && await responsibleValidator.CheckAsync(request.ProjectId, request.ResponsibleUserId, cancellationToken) is { } badResponsible)
+        {
+            return Result.Failure<AgileTaskDto>(badResponsible);
+        }
+
         var sprintError = await ValidateSprintAsync(request.ProjectId, request.SprintNumber, cancellationToken);
         if (sprintError is not null)
         {
@@ -96,6 +102,13 @@ public sealed class AgileTaskService(
         if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
+        // Only a changed responsible person is checked, so editing other fields keeps working on tasks assigned before this rule.
+        if (request.ResponsibleUserId != task.ResponsibleUserId && responsibleValidator is not null
+            && await responsibleValidator.CheckAsync(task.ProjectId, request.ResponsibleUserId, cancellationToken) is { } badResponsible)
+        {
+            return Result.Failure<AgileTaskDto>(badResponsible);
         }
 
         if (string.IsNullOrWhiteSpace(request.Title))

@@ -203,6 +203,25 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
     }
 
     [Fact]
+    public async Task OnlySomeoneOnTheProject_CanBeMadeResponsibleForAnActivity()
+    {
+        var (ids, scene) = await SeedAsync();
+        var admin = await host.UserAsync(ids.Tenant, ProjectPermissions.ManageAll);
+        object Body(Guid? responsible) => new
+        {
+            tenantId = ids.Tenant, projectId = ids.Project, name = "Assigned", startDate = Start, endDate = Start.AddDays(9), durationDays = 10, weight = 10,
+            responsibleUserId = responsible,
+        };
+
+        // Someone with no role in the project cannot be named, neither when creating nor when changing the person.
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.SendAsync(admin, HttpMethod.Post, $"{Base}/activities", Body(scene.Outsider.Id))).StatusCode);
+        var own = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/activities", Body(scene.Member.Id));
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.SendAsync(admin, HttpMethod.Put, $"{Base}/activities/{own}", new { name = "Assigned", weight = 10, responsibleUserId = scene.Outsider.Id })).StatusCode);
+        // The manager and nobody at all are fine.
+        Assert.NotEqual(HttpStatusCode.BadRequest, (await host.SendAsync(admin, HttpMethod.Put, $"{Base}/activities/{own}", new { name = "Assigned", weight = 10, responsibleUserId = scene.Manager.Id })).StatusCode);
+    }
+
+    [Fact]
     public async Task AProjectCanTakeTheResponsiblePersonsRightToReport()
     {
         var (ids, scene) = await SeedAsync();
