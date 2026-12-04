@@ -9,7 +9,7 @@ namespace Nexus.Integrations.CommercialWork;
 
 public sealed record PoolTaskDto(
     Guid TaskId, string Title, string? Description, DateOnly DueDate, string Priority, int? EstimatedMinutes,
-    Guid PostedByUserId, string? PostedByName, DateTimeOffset PostedAtUtc, Guid? ClaimedByUserId, string? ClaimedByName, DateTimeOffset? ClaimedAtUtc);
+    Guid PostedByUserId, string? PostedByName, DateTimeOffset PostedAtUtc, Guid? ClaimedByUserId, string? ClaimedByName, DateTimeOffset? ClaimedAtUtc, bool ClaimerStillResponsible = true);
 
 /// <param name="OverCapacity">The claimer's open work plus this task would not fit in a normal week (a warning; the claim stands).</param>
 public sealed record ClaimResultDto(PoolTaskDto Task, bool OverCapacity, int FreeMinutesBefore);
@@ -186,8 +186,24 @@ public sealed class TaskPoolService(CommercialWorkDbContext db, TaskManagementDb
         var row = await db.PoolTasks.AsNoTracking().FirstOrDefaultAsync(p => p.TaskId == taskId && p.TenantId == tenantId, ct);
         if (task is null || row is null || row.ClaimedByUserId != userId) return Result.Failure<PoolTaskDto>(Error.NotFound("فعالیت برداشته‌شده‌ای با این مشخصات پیدا نشد."));
         if (!Open(task)) return Result.Failure<PoolTaskDto>(Error.Validation("این فعالیت دیگر باز نیست."));
-        // Only while it is still the taker's alone: if the creator gave it to someone else meanwhile it is not the pool's any more.
-        if (!(task.ResponsibleUserIds.Count == 1 && task.ResponsibleUserIds[0] == userId)) return Result.Failure<PoolTaskDto>(Error.Conflict("مسئول این فعالیت عوض شده است."));
+        // The task was given to someone else meanwhile: it is not the pool's any more and the taker is no longer responsible, so there is
+        // nothing to give back - the entry simply leaves the taker's list.
+        if (!task.ResponsibleUserIds.Contains(userId))
+        {
+            var dto = (await ToDtosAsync(tenantId, [row], ct)).Single();
+            await db.PoolTasks.Where(p => p.TaskId == taskId && p.ClaimedByUserId == userId && task.ResponsibleUserIds.Count > 0).ExecuteDeleteAsync(ct);
+            return Result.Success(dto);
+        }
+
+        // Others became responsible next to the taker: the taker just steps down and the task stays with the others.
+        if (task.ResponsibleUserIds.Count > 1)
+        {
+            var dto = (await ToDtosAsync(tenantId, [row], ct)).Single();
+            task.SetResponsibleUsers(task.ResponsibleUserIds.Where(id => id != userId));
+            await tasks.SaveChangesAsync(ct);
+            await db.PoolTasks.Where(p => p.TaskId == taskId && p.ClaimedByUserId == userId).ExecuteDeleteAsync(ct);
+            return Result.Success(dto);
+        }
 
         task.SetResponsibleUsers([]);
         await tasks.SaveChangesAsync(ct);
@@ -228,7 +244,7 @@ public sealed class TaskPoolService(CommercialWorkDbContext db, TaskManagementDb
     private async Task<IReadOnlyList<PoolTaskDto>> ToDtosAsync(Guid tenantId, IReadOnlyList<PoolTask> rows, CancellationToken ct)
     {
         var ids = rows.Select(r => r.TaskId).ToList();
-        var found = (await tasks.Tasks.IgnoreQueryFilters().AsNoTracking()
+        var found = (await tasks.Tasks.IgnoreQueryFilters().AsNoTracking().Include(t => t.Assignees)
             .Where(t => t.TenantId == tenantId && ids.Contains(t.Id) && t.ArchivedAtUtc == null && t.SplitAtUtc == null && t.Status != TaskItemStatus.Completed)
             .ToListAsync(ct)).ToDictionary(t => t.Id);
         var shown = rows.Where(r => found.ContainsKey(r.TaskId)).OrderByDescending(r => r.PostedAtUtc).ToList();
@@ -239,7 +255,8 @@ public sealed class TaskPoolService(CommercialWorkDbContext db, TaskManagementDb
             var t = found[r.TaskId];
             return new PoolTaskDto(t.Id, t.Title, t.Description, t.DueDate, t.Priority.ToString(), t.EstimatedMinutes,
                 r.PostedByUserId, names.GetValueOrDefault(r.PostedByUserId), r.PostedAtUtc, r.ClaimedByUserId,
-                r.ClaimedByUserId is { } c ? names.GetValueOrDefault(c) : null, r.ClaimedAtUtc);
+                r.ClaimedByUserId is { } c ? names.GetValueOrDefault(c) : null, r.ClaimedAtUtc,
+                r.ClaimedByUserId is not { } who || t.ResponsibleUserIds.Contains(who));
         }).ToList();
     }
 }

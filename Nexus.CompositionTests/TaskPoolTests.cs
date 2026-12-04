@@ -160,7 +160,12 @@ public sealed class TaskPoolTests : IDisposable
         await pool.ClaimAsync(T, _k.Other, task.Id, default);
         _k.Tasks.Tasks.Single().SetResponsibleUsers([_k.Assignee]);
         _k.Tasks.SaveChanges();
-        Assert.Equal("conflict", (await pool.ReleaseAsync(T, _k.Other, task.Id, default)).Error.Code);
+        // The list tells the first taker they are no longer responsible; "giving it back" then only clears their entry.
+        var mine = (await pool.ListAsync(T, _k.Other, "claimed", default)).Value!.Single();
+        Assert.False(mine.ClaimerStillResponsible);
+        Assert.True((await pool.ReleaseAsync(T, _k.Other, task.Id, default)).IsSuccess);
+        Assert.Empty((await pool.ListAsync(T, _k.Other, "claimed", default)).Value!);
+        Assert.Equal([_k.Assignee], _k.Tasks.Tasks.Single().ResponsibleUserIds); // the new responsible keeps it
     }
 
     [Fact]
