@@ -275,7 +275,7 @@ public sealed class OrgStructureTests
             var name = Path.GetFileNameWithoutExtension(csproj);
             // Optional integrations built on the module (and the tests) may reference it.
             if (name.StartsWith("Nexus.OrgStructure", StringComparison.Ordinal)
-                || name is "Nexus.CompositionTests" or "Nexus.Integrations.TaskReporting" or "Nexus.Integrations.CalendarOrgStructure"
+                || name is "Nexus.CompositionTests" or "Nexus.Integrations.TaskReporting" or "Nexus.Integrations.CalendarOrgStructure" or "Nexus.Integrations.TeamCapacity"
                 // The platform bundle and the hosts are composition roots that wire the module in.
                 || name == "Nexus.Bundles.Platform"
                 || name == "TM-Tejarat-Api" || name == "TM-PostBank-Api" || name == "PM-PostBank-Api" || name == "TM-Commercial-Api")

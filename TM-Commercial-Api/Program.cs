@@ -30,6 +30,7 @@ using Nexus.TaskManagement.Infrastructure;
 
 using Nexus.Integrations.TaskNotifications;
 using Nexus.Integrations.TaskReporting;
+using Nexus.Integrations.TeamCapacity;
 
 using Nexus.Calendar;
 using Nexus.Calendar.Endpoints;
@@ -105,6 +106,8 @@ builder.Services.AddIranianOfficialHolidays();
 
 // Task reports along the organization structure
 builder.Services.AddTaskReporting();
+// Team capacity (commercial edition: only where the TeamCapacity feature is on)
+builder.Services.AddTeamCapacity();
 builder.Services.AddCalendarMeetings(builder.Configuration);
 builder.Services.AddCalendarOrgStructureIntegration();
 builder.Services.AddCalendarTasksIntegration();
@@ -503,6 +506,7 @@ app.MapOrganizationEndpoints();
 app.MapOrgStructureEndpoints();
 
 app.MapTaskReportEndpoints();
+app.MapTeamCapacityEndpoints();
 
 
 // ======================================================

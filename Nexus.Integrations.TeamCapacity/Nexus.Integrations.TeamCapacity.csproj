@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<OutputType>Library</OutputType>
+	</PropertyGroup>
+
+	<!-- Commercial edition only: how much work each person below a manager carries and how much room
+	     they have for more. Only the commercial host references this package; the other hosts do not
+	     even contain it. Needs Task Management and the organization structure. -->
+	<ItemGroup>
+		<ProjectReference Include="..\Nexus.TaskManagement.Infrastructure\Nexus.TaskManagement.Infrastructure.csproj" />
+		<ProjectReference Include="..\Nexus.OrgStructure\Nexus.OrgStructure.csproj" />
+		<ProjectReference Include="..\NexusCore.Application\NexusCore.Application.csproj" />
+	</ItemGroup>
+
+</Project>

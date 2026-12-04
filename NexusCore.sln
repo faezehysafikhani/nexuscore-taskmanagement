@@ -201,6 +201,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PM-PostBank-Api", "PM-PostB
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TM-PostBank-Api", "TM-PostBank-Api\TM-PostBank-Api.csproj", "{71C1D847-2F4D-4F6A-AAB9-001400E6861B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Integrations.TeamCapacity", "Nexus.Integrations.TeamCapacity\Nexus.Integrations.TeamCapacity.csproj", "{C281746D-5948-46C5-9B5E-9783DF92B6B9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -555,6 +557,10 @@ Global
 		{71C1D847-2F4D-4F6A-AAB9-001400E6861B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{71C1D847-2F4D-4F6A-AAB9-001400E6861B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{71C1D847-2F4D-4F6A-AAB9-001400E6861B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C281746D-5948-46C5-9B5E-9783DF92B6B9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C281746D-5948-46C5-9B5E-9783DF92B6B9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C281746D-5948-46C5-9B5E-9783DF92B6B9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C281746D-5948-46C5-9B5E-9783DF92B6B9}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
