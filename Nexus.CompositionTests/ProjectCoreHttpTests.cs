@@ -1,3 +1,4 @@
+using System.Net;
 using Nexus.ProjectManagement.Core.Permissions;
 using NexusCore.Application.Identity.Permissions;
 
@@ -89,6 +90,28 @@ public sealed class ProjectCoreHttpTests(ProjectRolesEnabledHost host) : IClassF
             await ProjectRouteTable.MemberHoldsOnlyAsync(host, tenant, held);
 
             await AssertRoutesAsync(scene.Member, ids, route => route.Permission == held, $"member holding only {held}");
+        }
+    }
+
+    [Fact]
+    public async Task OpeningAProject_FollowsThePortfoliosVisibility_NotTheOrganizationWideViewAlone()
+    {
+        var owner = await host.UserAsync(null, ProjectPermissions.View);
+        var manager = await host.UserAsync(null, ProjectPermissions.View);
+        var member = await host.UserAsync(null, ProjectPermissions.View);
+        var outsider = await host.UserAsync(null, ProjectPermissions.View);
+        var admin = await host.UserAsync(null, ProjectPermissions.View, ProjectPermissions.ManageAll);
+        var project = await host.ProjectAsync(host.Tenant, manager.Id, owner.Id, member.Id);
+        var path = $"{Base}/{project}";
+
+        foreach (var (who, caller, expected) in new[]
+        {
+            ("owner", owner, HttpStatusCode.OK), ("manager", manager, HttpStatusCode.OK), ("team member", member, HttpStatusCode.OK),
+            ("whoever manages all", admin, HttpStatusCode.OK),
+            ("outsider holding Projects.View", outsider, HttpStatusCode.NotFound),
+        })
+        {
+            Assert.True(expected == (await host.SendAsync(caller, HttpMethod.Get, path)).StatusCode, $"{who} opening the project");
         }
     }
 }

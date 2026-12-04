@@ -22,7 +22,8 @@ public sealed class ProjectService(
     IApprovalTracker? approvalTracker = null,
     IProjectCalendarLookup? calendarLookup = null,
     IScopedPermissionAuthorizer? permissions = null,
-    ActivePermissionScopes? scopes = null) : IProjectService
+    ActivePermissionScopes? scopes = null,
+    ProjectVisibilityCheck? visibility = null) : IProjectService
 {
     /// <summary>The charter's approval: scoped to the project, so a chain set for this project wins over the general one.</summary>
     private static ApprovalSubject SubjectOf(Project project) =>
@@ -48,6 +49,12 @@ public sealed class ProjectService(
     {
         var project = await repository.GetByIdAsync(id, cancellationToken);
         if (project is null)
+        {
+            return Result.Failure<ProjectDto>(Error.NotFound("Project not found."));
+        }
+
+        // With project roles on, a project is opened by whoever the portfolio would show it to; to anyone else it is as good as not there.
+        if (scopes?.IsActive(PermissionScope.Project) == true && visibility is not null && !await visibility.CanSeeAsync(project, cancellationToken))
         {
             return Result.Failure<ProjectDto>(Error.NotFound("Project not found."));
         }

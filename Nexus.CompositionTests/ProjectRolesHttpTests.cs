@@ -127,6 +127,8 @@ public abstract class ProjectRolesHost : IAsyncLifetime
         builder.Services.AddProjectTeam();
         builder.Services.AddProjectTeamInfrastructure(configuration);
         builder.Services.AddScoped<IProjectMembershipReader, TeamProjectMembershipReader>();
+        // What the portfolio uses to decide who sees a project (team members here); opening one project follows the same rule.
+        builder.Services.AddScoped<IVisibilityProvider, TeamMembershipVisibilityProvider>();
         builder.Services.AddRiskManagement();
         builder.Services.AddRiskManagementInfrastructure(configuration);
         builder.Services.AddStakeholderManagement();
@@ -1041,6 +1043,16 @@ public sealed class ProjectRolesHttpTests(ProjectRolesEnabledHost host) : IClass
 /// </summary>
 public sealed class ProjectRolesDisabledHttpTests(ProjectRolesDisabledHost host) : IClassFixture<ProjectRolesDisabledHost>
 {
+    [Fact]
+    public async Task OpeningAProject_StaysOrganizationWide_WhileProjectRolesAreOff()
+    {
+        var manager = await host.UserAsync();
+        var project = await host.ProjectAsync(host.Tenant, manager.Id, manager.Id);
+        var holder = await host.UserAsync(null, ProjectPermissions.View);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(holder, HttpMethod.Get, $"/api/project-management/projects/{project}")).StatusCode);
+    }
+
     public static TheoryData<string> Modules => ProjectScopedModules.Names;
 
     private async Task<HttpStatusCode> StatusAsync(PmCaller? caller, HttpMethod method, string path, object? body = null) =>
