@@ -515,6 +515,7 @@ app.MapTeamCapacityEndpoints();
 app.MapTeamPerformanceEndpoints();
 app.MapDeadlineExtensionEndpoints();
 app.MapTaskPoolEndpoints();
+app.MapOkrEndpoints();
 
 
 // ======================================================

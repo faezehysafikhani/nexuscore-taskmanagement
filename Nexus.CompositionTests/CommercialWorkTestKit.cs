@@ -42,6 +42,8 @@ public sealed class CommercialWorkKit : IDisposable
         return task;
     }
 
+    public OkrService Okr() => new(Work, Tasks, Users, TimeProvider.System);
+
     public TaskPoolService Pool() => new(Work, Tasks, Users, TimeProvider.System);
 
     public DeadlineExtensionService Extensions() => new(Work, new TaskRepository(Tasks), Tasks, Activity, Users, TimeProvider.System);

@@ -37,6 +37,64 @@ public static class CommercialWorkSchema
         END
         """;
 
+    public const string OkrSql = """
+        IF SCHEMA_ID(N'commercial_work') IS NULL EXEC(N'CREATE SCHEMA [commercial_work]');
+        IF OBJECT_ID(N'[commercial_work].[Objectives]') IS NULL
+        BEGIN
+            CREATE TABLE [commercial_work].[Objectives] (
+                [Id] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [Title] nvarchar(300) NOT NULL,
+                [Description] nvarchar(2000) NULL,
+                [OwnerUserId] uniqueidentifier NOT NULL,
+                [CreatedByUserId] uniqueidentifier NOT NULL,
+                [StartDate] date NOT NULL,
+                [EndDate] date NOT NULL,
+                [Status] int NOT NULL,
+                [CreatedAtUtc] datetimeoffset NOT NULL,
+                CONSTRAINT [PK_Objectives] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_Objectives_TenantId_Status] ON [commercial_work].[Objectives] ([TenantId], [Status]);
+        END
+        IF OBJECT_ID(N'[commercial_work].[KeyResults]') IS NULL
+        BEGIN
+            CREATE TABLE [commercial_work].[KeyResults] (
+                [Id] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [ObjectiveId] uniqueidentifier NOT NULL,
+                [Title] nvarchar(300) NOT NULL,
+                [Kind] int NOT NULL,
+                [StartValue] float NOT NULL,
+                [TargetValue] float NOT NULL,
+                [CurrentValue] float NOT NULL,
+                [Unit] nvarchar(30) NULL,
+                [CreatedAtUtc] datetimeoffset NOT NULL,
+                CONSTRAINT [PK_KeyResults] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_KeyResults_ObjectiveId] ON [commercial_work].[KeyResults] ([ObjectiveId]);
+        END
+        IF OBJECT_ID(N'[commercial_work].[KeyResultTasks]') IS NULL
+        BEGIN
+            CREATE TABLE [commercial_work].[KeyResultTasks] (
+                [KeyResultId] uniqueidentifier NOT NULL,
+                [TaskId] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                CONSTRAINT [PK_KeyResultTasks] PRIMARY KEY ([KeyResultId], [TaskId]));
+            CREATE INDEX [IX_KeyResultTasks_TaskId] ON [commercial_work].[KeyResultTasks] ([TaskId]);
+        END
+        IF OBJECT_ID(N'[commercial_work].[KeyResultCheckIns]') IS NULL
+        BEGIN
+            CREATE TABLE [commercial_work].[KeyResultCheckIns] (
+                [Id] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [KeyResultId] uniqueidentifier NOT NULL,
+                [Value] float NOT NULL,
+                [Note] nvarchar(1000) NULL,
+                [UserId] uniqueidentifier NOT NULL,
+                [AtUtc] datetimeoffset NOT NULL,
+                CONSTRAINT [PK_KeyResultCheckIns] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_KeyResultCheckIns_KeyResultId] ON [commercial_work].[KeyResultCheckIns] ([KeyResultId]);
+        END
+        """;
+
     public const string PoolSql = """
         IF SCHEMA_ID(N'commercial_work') IS NULL EXEC(N'CREATE SCHEMA [commercial_work]');
         IF OBJECT_ID(N'[commercial_work].[PoolTasks]') IS NULL

@@ -49,13 +49,14 @@ public static class CommercialFeature
     public const string TaskPool = "TaskPool";
     public const string PerformanceReport = "PerformanceReport";
     public const string Escalation = "Escalation";
+    public const string Okr = "Okr";
 
     public static readonly IReadOnlyList<string> All =
     [
         Sso, Mfa, PasswordPolicy, ServiceAccounts, GuestAccounts, LdapSync, MoreSmsProviders, LongerSessions, Offboarding,
         CustomStatuses, TaskReview, Timesheets, TaskTemplates, TaskImport, TaskPlanning, BulkActions, WorkTypes, Handoff, Archive,
         Automation, Sla, Webhooks, Membership, ReportSubscriptions, Retention,
-        ExecutiveDashboard, AuditTrail, TeamCapacity, DeadlineExtensions, TaskPool, PerformanceReport, Escalation,
+        ExecutiveDashboard, AuditTrail, TeamCapacity, DeadlineExtensions, TaskPool, PerformanceReport, Escalation, Okr,
     ];
 }
 

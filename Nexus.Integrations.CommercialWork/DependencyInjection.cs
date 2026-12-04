@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddDbContext<CommercialWorkDbContext>(options => options.UseSqlServer(configuration.GetConnectionString("DefaultConnection")));
         services.AddScoped<IDeadlineExtensionService, DeadlineExtensionService>();
         services.AddScoped<ITaskPoolService, TaskPoolService>();
+        services.AddScoped<IOkrService, OkrService>();
         services.TryAddSingletonClock();
 
         var steps = new List<(string, string)>();
@@ -30,6 +31,11 @@ public static class DependencyInjection
         if (EditionFeatures.IsEnabled(configuration, CommercialFeature.TaskPool))
         {
             steps.Add((nameof(CommercialWorkSchema.PoolSql), CommercialWorkSchema.PoolSql));
+        }
+
+        if (EditionFeatures.IsEnabled(configuration, CommercialFeature.Okr))
+        {
+            steps.Add((nameof(CommercialWorkSchema.OkrSql), CommercialWorkSchema.OkrSql));
         }
 
         if (steps.Count > 0)
