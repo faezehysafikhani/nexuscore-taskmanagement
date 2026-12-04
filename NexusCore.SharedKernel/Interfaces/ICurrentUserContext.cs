@@ -18,4 +18,7 @@ public interface ICurrentUserContext
     /// grants (re-read on every request), not the ones copied into the token at sign-in.
     /// </summary>
     bool HasPermission(string permission) => false;
+
+    /// <summary>The posts the caller chose to work as (X-Active-Posts header); null when they work as all of them.</summary>
+    IReadOnlyCollection<Guid>? ActivePostIds => null;
 }

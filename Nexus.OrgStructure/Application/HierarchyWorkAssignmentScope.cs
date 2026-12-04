@@ -77,6 +77,16 @@ public sealed class HierarchyWorkAssignmentScope(
 
         var seatList = await repository.ListUnitPositionsAsync(tenantId, cancellationToken);
         var holdings = await repository.ListUserPositionsAsync(tenantId, cancellationToken);
+
+        // Working as chosen posts: the assigner's own level is that of those posts only (not of all the posts they hold).
+        var activePosts = currentUser.UserId == assignerUserId ? currentUser.ActivePostIds : null;
+        var narrowed = activePosts is not null
+            && holdings.Any(h => h.UserId == assignerUserId && activePosts.Contains(h.UnitPositionId));
+        if (narrowed)
+        {
+            holdings = holdings.Where(h => h.UserId != assignerUserId || activePosts!.Contains(h.UnitPositionId)).ToList();
+        }
+
         var postSuperiors = PostSuperiors.Of(
             assignments.Select(a => new PostSuperiors.Placement(a.UserId, a.CompanyId, a.UnitId, a.PositionId)), seatList, holdings);
         var graph = await (graphs ?? new OrgGraphProvider(units, repository)).GetAsync(tenantId, cancellationToken);
@@ -88,7 +98,8 @@ public sealed class HierarchyWorkAssignmentScope(
         var levels = new WorkAssignmentLevels(
             assignments, companies, seatList, holdings,
             (await repository.ListPositionsAsync(tenantId, cancellationToken)).ToDictionary(position => position.Id),
-            resolver);
+            resolver,
+            narrowed ? assignerUserId : null);
         return new WorkAssignmentLimit(placed.Where(userId => !levels.IsAllowed(assignerUserId, userId)).ToHashSet());
     }
 }
@@ -107,6 +118,7 @@ public sealed class WorkAssignmentLevels
     private readonly IReadOnlyDictionary<Guid, Guid?> _mainPositionOf;
     private readonly IReadOnlyDictionary<Guid, HashSet<Guid>> _companiesOf;
     private readonly HierarchyResolver _resolver;
+    private readonly Guid? _noMainPositionOf;
     private readonly Dictionary<Guid, HashSet<Guid>> _below = [];
     private readonly Dictionary<Guid, int> _levels = [];
 
@@ -116,9 +128,11 @@ public sealed class WorkAssignmentLevels
         IReadOnlyList<Domain.UnitPosition> seats,
         IReadOnlyList<Domain.UserPosition> holdings,
         IReadOnlyDictionary<Guid, Domain.Position> positions,
-        HierarchyResolver resolver)
+        HierarchyResolver resolver,
+        Guid? noMainPositionOf = null)
     {
         _holdings = holdings;
+        _noMainPositionOf = noMainPositionOf;
         _seats = seats.ToDictionary(seat => seat.Id);
         _positions = positions;
         _resolver = resolver;
@@ -182,7 +196,7 @@ public sealed class WorkAssignmentLevels
         var held = _holdings.Where(h => h.UserId == userId && _seats.ContainsKey(h.UnitPositionId))
             .Select(h => _seats[h.UnitPositionId].PositionId)
             .ToList();
-        if (_mainPositionOf.GetValueOrDefault(userId) is { } main)
+        if (userId != _noMainPositionOf && _mainPositionOf.GetValueOrDefault(userId) is { } main)
         {
             held.Add(main);
         }
