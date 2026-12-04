@@ -34,6 +34,7 @@ public sealed class TaskPoolGatingTests
     {
         public Task<Result<IReadOnlyList<PoolTaskDto>>> ListAsync(Guid t, Guid u, string s, CancellationToken c) => throw new NotSupportedException();
         public Task<Result<PoolTaskDto>> PostAsync(Guid t, Guid u, Guid i, CancellationToken c) => throw new NotSupportedException();
+        public Task<Result<PoolTaskDto>> CreateAsync(Guid t, Guid u, CreatePoolTaskRequest r, CancellationToken c) => throw new NotSupportedException();
         public Task<Result<ClaimResultDto>> ClaimAsync(Guid t, Guid u, Guid i, CancellationToken c) => throw new NotSupportedException();
         public Task<Result<PoolTaskDto>> ReleaseAsync(Guid t, Guid u, Guid i, CancellationToken c) => throw new NotSupportedException();
         public Task<Result> WithdrawAsync(Guid t, Guid u, Guid i, CancellationToken c) => throw new NotSupportedException();
@@ -83,7 +84,7 @@ public sealed class TaskPoolTests : IDisposable
         var pool = _k.Pool();
         var task = Unassigned();
         Assert.Equal("forbidden", (await pool.PostAsync(T, _k.Other, task.Id, default)).Error.Code);
-        Assert.Equal("validation.error", (await pool.PostAsync(T, _k.Creator, _k.AddTask().Id, default)).Error.Code); // has a responsible person
+        Assert.Equal("validation.error", (await pool.PostAsync(T, _k.Creator, _k.AddTask().Id, default)).Error.Code); // someone else is responsible
         var done = Unassigned("تمام");
         done.ChangeStatus(TaskItemStatus.Completed, DateTimeOffset.UtcNow);
         _k.Tasks.SaveChanges();
@@ -188,5 +189,52 @@ public sealed class TaskPoolTests : IDisposable
         Assert.Empty((await pool.ListAsync(T, _k.Other, "open", default)).Value!);
         Assert.Equal("validation.error", (await pool.ClaimAsync(T, _k.Other, task.Id, default)).Error.Code);
         Assert.Equal("validation.error", (await pool.ListAsync(T, _k.Other, "nope", default)).Error.Code);
+    }
+
+    [Fact]
+    public async Task ATaskTheCreatorIsResponsibleForThemself_CanBePosted_AndThenHasNoResponsible()
+    {
+        // Tasks cannot be created without a responsible person, so a creator puts their own name and then posts.
+        var task = _k.AddTask("با نام خودم", responsible: _k.Creator);
+        var pool = _k.Pool();
+        Assert.True((await pool.PostAsync(T, _k.Creator, task.Id, default)).IsSuccess);
+        Assert.Empty(_k.Tasks.Tasks.Single().ResponsibleUserIds);
+        Assert.Equal("conflict", (await pool.PostAsync(T, _k.Creator, task.Id, default)).Error.Code);
+        Assert.True((await pool.ClaimAsync(T, _k.Assignee, task.Id, default)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task ATaskCreatedStraightIntoThePool_HasNoResponsible_AndCanBeTaken()
+    {
+        var pool = _k.Pool();
+        var created = await pool.CreateAsync(T, _k.Creator, new("گزارش ماهانه", " توضیح ", CommercialWorkKit.Today.AddDays(3), "High", 90), default);
+        Assert.True(created.IsSuccess, created.Error.Message);
+        Assert.Equal(("گزارش ماهانه", 90, "High", "سازنده"), (created.Value!.Title, created.Value.EstimatedMinutes, created.Value.Priority, created.Value.PostedByName));
+        var stored = _k.Tasks.Tasks.Single();
+        Assert.Empty(stored.ResponsibleUserIds);
+        Assert.Equal(_k.Creator, stored.OwnerUserId);
+        Assert.Single((await pool.ListAsync(T, _k.Other, "open", default)).Value!);
+
+        var taken = await pool.ClaimAsync(T, _k.Assignee, stored.Id, default);
+        Assert.True(taken.IsSuccess, taken.Error.Message);
+        Assert.Equal([_k.Assignee], _k.Tasks.Tasks.Single().ResponsibleUserIds);
+    }
+
+    [Fact]
+    public async Task ATaskCreatedIntoThePool_IsValidated()
+    {
+        var pool = _k.Pool();
+        var due = CommercialWorkKit.Today.AddDays(2);
+        foreach (var request in new[]
+        {
+            new CreatePoolTaskRequest(" ", null, due, null, null), new CreatePoolTaskRequest(new string('x', 201), null, due, null, null),
+            new CreatePoolTaskRequest("x", null, CommercialWorkKit.Today.AddDays(-1), null, null), new CreatePoolTaskRequest("x", null, due, null, 0),
+        })
+        {
+            Assert.Equal("validation.error", (await pool.CreateAsync(T, _k.Creator, request, default)).Error.Code);
+        }
+
+        Assert.Equal("forbidden", (await pool.CreateAsync(T, Guid.NewGuid(), new("x", null, due, null, null), default)).Error.Code);
+        Assert.Empty(_k.Tasks.Tasks);
     }
 }

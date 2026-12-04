@@ -16,11 +16,15 @@ public sealed record ClaimResultDto(PoolTaskDto Task, bool OverCapacity, int Fre
 
 public sealed record PostToPoolRequest(Guid TaskId);
 
+/// <summary>A task created straight into the pool: nobody is responsible for it, anyone may take it.</summary>
+public sealed record CreatePoolTaskRequest(string Title, string? Description, DateOnly DueDate, string? Priority, int? EstimatedMinutes);
+
 public interface ITaskPoolService
 {
     /// <param name="scope">"open": waiting to be claimed. "posted": what the caller put up (any state). "claimed": what the caller took and still holds.</param>
     Task<Result<IReadOnlyList<PoolTaskDto>>> ListAsync(Guid tenantId, Guid userId, string scope, CancellationToken ct);
     Task<Result<PoolTaskDto>> PostAsync(Guid tenantId, Guid userId, Guid taskId, CancellationToken ct);
+    Task<Result<PoolTaskDto>> CreateAsync(Guid tenantId, Guid userId, CreatePoolTaskRequest request, CancellationToken ct);
     Task<Result<ClaimResultDto>> ClaimAsync(Guid tenantId, Guid userId, Guid taskId, CancellationToken ct);
     Task<Result<PoolTaskDto>> ReleaseAsync(Guid tenantId, Guid userId, Guid taskId, CancellationToken ct);
     Task<Result> WithdrawAsync(Guid tenantId, Guid userId, Guid taskId, CancellationToken ct);
@@ -57,9 +61,14 @@ public sealed class TaskPoolService(CommercialWorkDbContext db, TaskManagementDb
         if (task is null) return Result.Failure<PoolTaskDto>(Error.NotFound("فعالیت پیدا نشد."));
         if (Creator(task) != userId) return Result.Failure<PoolTaskDto>(Error.Forbidden("فقط سازندهٔ فعالیت می‌تواند آن را در استخر بگذارد."));
         if (!Open(task)) return Result.Failure<PoolTaskDto>(Error.Validation("فعالیت خاتمه‌یافته، بایگانی‌شده یا تقسیم‌شده را نمی‌توان در استخر گذاشت."));
-        if (task.ResponsibleUserIds.Count > 0) return Result.Failure<PoolTaskDto>(Error.Validation("فعالیتی که مسئول دارد در استخر گذاشته نمی‌شود؛ ابتدا مسئول را بردارید."));
+        // A task cannot be created without someone responsible, so the creator's own name on it does not count: posting takes it off.
+        // Anyone else responsible means the task is already given to someone.
+        var others = task.ResponsibleUserIds.Where(id => id != userId).Count();
+        if (others > 0) return Result.Failure<PoolTaskDto>(Error.Validation("فعالیتی که مسئول دیگری دارد در استخر گذاشته نمی‌شود؛ ابتدا مسئول را بردارید."));
 
         var now = clock.GetUtcNow();
+        if (task.ResponsibleUserIds.Count > 0 && await db.PoolTasks.AsNoTracking().AnyAsync(p => p.TaskId == taskId && p.ClaimedByUserId == null, ct))
+            return Result.Failure<PoolTaskDto>(Error.Conflict("این فعالیت پیش‌تر در استخر گذاشته شده است."));
         var existing = await db.PoolTasks.AsNoTracking().FirstOrDefaultAsync(p => p.TaskId == taskId, ct);
         if (existing is not null && existing.ClaimedByUserId is null) return Result.Failure<PoolTaskDto>(Error.Conflict("این فعالیت پیش‌تر در استخر گذاشته شده است."));
         if (existing is null)
@@ -88,7 +97,52 @@ public sealed class TaskPoolService(CommercialWorkDbContext db, TaskManagementDb
             existing = await db.PoolTasks.AsNoTracking().FirstAsync(p => p.TaskId == taskId, ct);
         }
 
+        if (task.ResponsibleUserIds.Count > 0)
+        {
+            task.SetResponsibleUsers([]);
+            await tasks.SaveChangesAsync(ct);
+        }
+
         return Result.Success((await ToDtosAsync(tenantId, [existing], ct)).Single());
+    }
+
+    public async Task<Result<PoolTaskDto>> CreateAsync(Guid tenantId, Guid userId, CreatePoolTaskRequest request, CancellationToken ct)
+    {
+        var title = request.Title?.Trim() ?? "";
+        if (title.Length == 0) return Result.Failure<PoolTaskDto>(Error.Validation("عنوان فعالیت را بنویسید."));
+        if (title.Length > 200) return Result.Failure<PoolTaskDto>(Error.Validation("عنوان فعالیت بیش از حد طولانی است."));
+        if (request.Description is { Length: > 4000 }) return Result.Failure<PoolTaskDto>(Error.Validation("توضیح فعالیت بیش از حد طولانی است."));
+        if (request.EstimatedMinutes is < 1 or > 100000) return Result.Failure<PoolTaskDto>(Error.Validation("برآورد زمان معتبر نیست."));
+        if (request.DueDate < DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(3.5)).DateTime)) return Result.Failure<PoolTaskDto>(Error.Validation("مهلت نمی‌تواند در گذشته باشد."));
+        var priority = Enum.TryParse<TaskPriority>(request.Priority, true, out var parsed) ? parsed : TaskPriority.Medium;
+        if (!(await users.GetUsersAsync([userId], ct)).Any(u => u.IsActive && u.TenantId == tenantId)) return Result.Failure<PoolTaskDto>(Error.Forbidden("فقط کاربر فعال سازمان می‌تواند فعالیت بسازد."));
+
+        // The task is the creator's (owner) with nobody responsible: it exists only in the pool until someone takes it.
+        var task = new TaskItem(Guid.NewGuid(), tenantId, title, request.DueDate, priority, false, userId, string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim());
+        task.SetEstimate(request.EstimatedMinutes);
+        tasks.Tasks.Add(task);
+        await tasks.SaveChangesAsync(ct);
+
+        var now = clock.GetUtcNow();
+        var row = new PoolTask { TaskId = task.Id, TenantId = tenantId, PostedByUserId = userId, PostedAtUtc = now };
+        db.PoolTasks.Add(row);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // Nobody could take it, so it must not be left as a task nobody holds: remove it again.
+            tasks.Tasks.Remove(task);
+            await tasks.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
+        finally
+        {
+            db.Entry(row).State = EntityState.Detached;
+        }
+
+        return Result.Success((await ToDtosAsync(tenantId, [row], ct)).Single());
     }
 
     public async Task<Result<ClaimResultDto>> ClaimAsync(Guid tenantId, Guid userId, Guid taskId, CancellationToken ct)

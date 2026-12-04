@@ -31,6 +31,9 @@ public static class TaskPoolEndpoints
         group.MapPost("", async (PostToPoolRequest body, ICurrentUserContext user, ITaskPoolService s, CancellationToken ct) =>
             user is { TenantId: { } t, UserId: { } me } ? (await s.PostAsync(t, me, body.TaskId, ct)).ToApiResult() : Results.Unauthorized())
             .RequireAuthorization(TaskManagementPermissions.Edit);
+        group.MapPost("new", async (CreatePoolTaskRequest body, ICurrentUserContext user, ITaskPoolService s, CancellationToken ct) =>
+            user is { TenantId: { } t, UserId: { } me } ? (await s.CreateAsync(t, me, body, ct)).ToApiResult() : Results.Unauthorized())
+            .RequireAuthorization(TaskManagementPermissions.Create);
         group.MapPost("{taskId:guid}/claim", async (Guid taskId, ICurrentUserContext user, ITaskPoolService s, CancellationToken ct) =>
             user is { TenantId: { } t, UserId: { } me } ? (await s.ClaimAsync(t, me, taskId, ct)).ToApiResult() : Results.Unauthorized())
             .RequireAuthorization(TaskManagementPermissions.Edit);
