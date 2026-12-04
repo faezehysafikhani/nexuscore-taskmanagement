@@ -31,6 +31,7 @@ using Nexus.TaskManagement.Infrastructure;
 using Nexus.Integrations.TaskNotifications;
 using Nexus.Integrations.TaskReporting;
 using Nexus.Integrations.TeamCapacity;
+using Nexus.Integrations.CommercialWork;
 
 using Nexus.Calendar;
 using Nexus.Calendar.Endpoints;
@@ -108,6 +109,8 @@ builder.Services.AddIranianOfficialHolidays();
 builder.Services.AddTaskReporting();
 // Team capacity (commercial edition: only where the TeamCapacity feature is on)
 builder.Services.AddTeamCapacity();
+// Deadline-extension requests and the task pool (commercial edition: own tables, created only for the features that are on)
+builder.Services.AddCommercialWork(builder.Configuration);
 builder.Services.AddCalendarMeetings(builder.Configuration);
 builder.Services.AddCalendarOrgStructureIntegration();
 builder.Services.AddCalendarTasksIntegration();
@@ -507,6 +510,7 @@ app.MapOrgStructureEndpoints();
 
 app.MapTaskReportEndpoints();
 app.MapTeamCapacityEndpoints();
+app.MapDeadlineExtensionEndpoints();
 
 
 // ======================================================

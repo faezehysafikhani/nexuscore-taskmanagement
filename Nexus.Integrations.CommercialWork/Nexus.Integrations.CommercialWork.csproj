@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<OutputType>Library</OutputType>
+	</PropertyGroup>
+
+	<!-- Commercial edition only: deadline-extension requests and the task pool. They keep their own tables
+	     (schema commercial_work) in their own context, created only where the host turns the feature on.
+	     Only the commercial host references this package; the other hosts do not even contain it. -->
+	<ItemGroup>
+		<ProjectReference Include="..\Nexus.TaskManagement.Infrastructure\Nexus.TaskManagement.Infrastructure.csproj" />
+		<ProjectReference Include="..\NexusCore.Application\NexusCore.Application.csproj" />
+	</ItemGroup>
+
+</Project>
