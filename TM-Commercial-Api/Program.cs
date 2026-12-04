@@ -511,6 +511,7 @@ app.MapOrgStructureEndpoints();
 app.MapTaskReportEndpoints();
 app.MapTeamCapacityEndpoints();
 app.MapDeadlineExtensionEndpoints();
+app.MapTaskPoolEndpoints();
 
 
 // ======================================================

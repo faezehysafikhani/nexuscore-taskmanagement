@@ -18,12 +18,18 @@ public static class DependencyInjection
     {
         services.AddDbContext<CommercialWorkDbContext>(options => options.UseSqlServer(configuration.GetConnectionString("DefaultConnection")));
         services.AddScoped<IDeadlineExtensionService, DeadlineExtensionService>();
+        services.AddScoped<ITaskPoolService, TaskPoolService>();
         services.TryAddSingletonClock();
 
         var steps = new List<(string, string)>();
         if (EditionFeatures.IsEnabled(configuration, CommercialFeature.DeadlineExtensions))
         {
             steps.Add((nameof(CommercialWorkSchema.ExtensionsSql), CommercialWorkSchema.ExtensionsSql));
+        }
+
+        if (EditionFeatures.IsEnabled(configuration, CommercialFeature.TaskPool))
+        {
+            steps.Add((nameof(CommercialWorkSchema.PoolSql), CommercialWorkSchema.PoolSql));
         }
 
         if (steps.Count > 0)

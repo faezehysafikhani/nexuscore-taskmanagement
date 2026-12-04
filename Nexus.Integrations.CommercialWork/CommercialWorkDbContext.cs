@@ -9,6 +9,8 @@ public sealed class CommercialWorkDbContext(DbContextOptions<CommercialWorkDbCon
 
     public DbSet<DeadlineExtensionRequest> ExtensionRequests => Set<DeadlineExtensionRequest>();
 
+    public DbSet<PoolTask> PoolTasks => Set<PoolTask>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(Schema);
@@ -20,6 +22,12 @@ public sealed class CommercialWorkDbContext(DbContextOptions<CommercialWorkDbCon
             e.Property(x => x.DecisionNote).HasMaxLength(1000);
             e.HasIndex(x => new { x.TenantId, x.TaskId });
             e.HasIndex(x => new { x.TenantId, x.RequestedByUserId });
+        });
+        modelBuilder.Entity<PoolTask>(e =>
+        {
+            e.ToTable("PoolTasks");
+            e.HasKey(x => x.TaskId);
+            e.HasIndex(x => new { x.TenantId, x.ClaimedByUserId });
         });
     }
 }

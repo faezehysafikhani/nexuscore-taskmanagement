@@ -19,3 +19,14 @@ public sealed class DeadlineExtensionRequest
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset? DecidedAtUtc { get; set; }
 }
+
+/// <summary>A task its creator put up for anyone with free hands; whoever claims it first becomes its only responsible person.</summary>
+public sealed class PoolTask
+{
+    public Guid TaskId { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid PostedByUserId { get; set; }
+    public DateTimeOffset PostedAtUtc { get; set; }
+    public Guid? ClaimedByUserId { get; set; }
+    public DateTimeOffset? ClaimedAtUtc { get; set; }
+}

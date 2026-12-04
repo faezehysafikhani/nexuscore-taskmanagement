@@ -36,6 +36,22 @@ public static class CommercialWorkSchema
             CREATE UNIQUE INDEX [UX_DeadlineExtensionRequests_OnePendingPerTask] ON [commercial_work].[DeadlineExtensionRequests] ([TaskId]) WHERE [Status] = 0;
         END
         """;
+
+    public const string PoolSql = """
+        IF SCHEMA_ID(N'commercial_work') IS NULL EXEC(N'CREATE SCHEMA [commercial_work]');
+        IF OBJECT_ID(N'[commercial_work].[PoolTasks]') IS NULL
+        BEGIN
+            CREATE TABLE [commercial_work].[PoolTasks] (
+                [TaskId] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [PostedByUserId] uniqueidentifier NOT NULL,
+                [PostedAtUtc] datetimeoffset NOT NULL,
+                [ClaimedByUserId] uniqueidentifier NULL,
+                [ClaimedAtUtc] datetimeoffset NULL,
+                CONSTRAINT [PK_PoolTasks] PRIMARY KEY ([TaskId]));
+            CREATE INDEX [IX_PoolTasks_TenantId_ClaimedByUserId] ON [commercial_work].[PoolTasks] ([TenantId], [ClaimedByUserId]);
+        END
+        """;
 }
 
 public sealed class CommercialWorkSchemaPatcher(IServiceScopeFactory scopes, ILogger<CommercialWorkSchemaPatcher> logger, IReadOnlyList<(string Name, string Sql)> steps) : IHostedService
