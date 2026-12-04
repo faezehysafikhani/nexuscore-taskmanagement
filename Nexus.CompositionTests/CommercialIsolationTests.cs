@@ -40,7 +40,7 @@ public sealed class CommercialIsolationTests
                 Assert.DoesNotContain(project, text);
             }
 
-            Assert.DoesNotMatch(new Regex(@"AddCommercialWork|AddTeamCapacity|AddTeamPerformance|MapOkrEndpoints|MapTaskPoolEndpoints|MapDeadlineExtensionEndpoints|MapTeamCapacityEndpoints|MapTeamPerformanceEndpoints"), text);
+            Assert.DoesNotMatch(new Regex(@"AddCommercialPermissions|AddCommercialWork|AddTeamCapacity|AddTeamPerformance|MapOkrEndpoints|MapTaskPoolEndpoints|MapDeadlineExtensionEndpoints|MapTeamCapacityEndpoints|MapTeamPerformanceEndpoints"), text);
         }
     }
 

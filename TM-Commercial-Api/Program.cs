@@ -1,6 +1,7 @@
 ﻿using System.Text;
 
 using NexusCore.Application.Common;
+using NexusCore.Application.Editions;
 using NexusCore.Application;
 using NexusCore.Application.Endpoints;
 using NexusCore.Application.Identity.Permissions;
@@ -109,6 +110,8 @@ builder.Services.AddIranianOfficialHolidays();
 // Task reports along the organization structure
 builder.Services.AddTaskReporting();
 // Team capacity (commercial edition: only where the TeamCapacity feature is on)
+// Permissions of the commercial management views (dashboard, team capacity / performance / attention)
+builder.Services.AddCommercialPermissions();
 builder.Services.AddTeamCapacity();
 builder.Services.AddTeamPerformance();
 // Deadline-extension requests and the task pool (commercial edition: own tables, created only for the features that are on)

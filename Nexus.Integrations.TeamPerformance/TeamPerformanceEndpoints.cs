@@ -26,7 +26,7 @@ public static class TeamPerformanceEndpoints
         {
             app.MapGet("/api/team-performance", async (bool? includeIndirect, int? days, ICurrentUserContext user, ITeamPerformanceService s, CancellationToken ct) =>
                     user is { TenantId: { } t, UserId: { } me } ? (await s.GetPerformanceAsync(t, me, includeIndirect ?? true, days ?? 90, ct)).ToApiResult() : Results.Unauthorized())
-                .WithTags("Team performance").RequireAuthorization(TaskManagementPermissions.View).RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
+                .WithTags("Team performance").RequireAuthorization(TaskManagementPermissions.View).RequireAuthorization(CommercialPermissions.ViewTeamPerformance).RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
                 .WithSummary("How the people below the caller are doing: completed, on time, late, returned from review");
         }
 
@@ -34,7 +34,7 @@ public static class TeamPerformanceEndpoints
         {
             app.MapGet("/api/team-attention", async (bool? includeIndirect, int? overdueDays, int? idleDays, int? reviewDays, ICurrentUserContext user, ITeamPerformanceService s, CancellationToken ct) =>
                     user is { TenantId: { } t, UserId: { } me } ? (await s.GetAttentionAsync(t, me, includeIndirect ?? true, overdueDays ?? 1, idleDays ?? 7, reviewDays ?? 3, ct)).ToApiResult() : Results.Unauthorized())
-                .WithTags("Team performance").RequireAuthorization(TaskManagementPermissions.View).RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
+                .WithTags("Team performance").RequireAuthorization(TaskManagementPermissions.View).RequireAuthorization(CommercialPermissions.ViewTeamAttention).RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
                 .WithSummary("Tasks of the people below the caller that need attention: overdue, idle, stuck in review, due soon and not started");
         }
 

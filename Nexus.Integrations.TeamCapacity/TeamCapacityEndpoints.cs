@@ -26,6 +26,7 @@ public static class TeamCapacityEndpoints
 
         app.MapGroup("/api/team-capacity").WithTags("Team capacity")
             .RequireAuthorization(TaskManagementPermissions.View)
+            .RequireAuthorization(CommercialPermissions.ViewTeamCapacity)
             .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
             .MapGet("", async (bool? includeIndirect, int? weeks, int? weeklyCapacityMinutes, ICurrentUserContext user, ITeamCapacityService service, CancellationToken ct) =>
                 user is { TenantId: { } tenant, UserId: { } me }

@@ -40,7 +40,8 @@ public static class TaskInsightsEndpoints
                 .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi)
                 .MapGet("/overview", async (ITaskInsightsService s, CancellationToken ct) => (await s.GetOverviewAsync(ct)).ToApiResult())
                 .WithSummary("On-time rate, overdue, review and SLA counts, weekly trend and the people with most overdue work")
-                .RequireAuthorization(TaskManagementPermissions.View);
+                .RequireAuthorization(TaskManagementPermissions.View)
+                .RequireAuthorization(CommercialPermissions.ViewDashboard);
         }
 
         if (On(app, CommercialFeature.AuditTrail))

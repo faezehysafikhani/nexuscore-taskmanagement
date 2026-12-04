@@ -17,6 +17,25 @@ and the UI hides its screen (the UI reads `/api/platform/edition`).
 | `Escalation` | Attention list: overdue, idle, stuck in review, due soon and unstarted (read-only, no messages sent) | `GET /api/team-attention` | none |
 | `Okr` | Objectives, key results (numeric with check-ins, or task-linked), pace against the period | `/api/okr` | `commercial_work.Objectives`, `KeyResults`, `KeyResultTasks`, `KeyResultCheckIns` |
 
+## Who sees what (permissions)
+
+Public to everyone with `Tasks.View`: Gantt view, deadline extensions (own requests / requests on one's own tasks), task pool,
+OKR (reading; changing needs `Tasks.Edit` and being the objective's owner or creator).
+
+Management views need their own permission **in addition to** `Tasks.View`, granted through roles or posts. They are defined only on the
+commercial host (`AddCommercialPermissions`), so no other host lists them:
+
+| Permission | Opens |
+|---|---|
+| `Insights.ViewDashboard` | Executive dashboard |
+| `TeamCapacity.View` | Team capacity |
+| `TeamPerformance.View` | Performance report |
+| `TeamAttention.View` | Attention (escalation) list |
+| `audit_logs.view` (existing) | Audit trail |
+
+After deploying, grant these to the managers' roles/posts; until then only users who hold them (e.g. an administrator role that gets
+all permissions) see these menus. The UI hides the menu entries without the permission (fail closed) and the server refuses with 403.
+
 ## Isolation rules (and the tests that hold them)
 
 * New code lives in `Nexus.Integrations.TeamCapacity`, `Nexus.Integrations.TeamPerformance` and `Nexus.Integrations.CommercialWork`,

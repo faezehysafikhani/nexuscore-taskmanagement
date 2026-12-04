@@ -92,8 +92,17 @@ public sealed class InsightsEndpointsTests(AccessControlTests.Host host) : IClas
     private static readonly string[] Member =
     [
         TaskManagementPermissions.View, TaskManagementPermissions.Create, TaskManagementPermissions.Edit,
-        TaskManagementPermissions.Delete, TaskManagementPermissions.Assign,
+        TaskManagementPermissions.Delete, TaskManagementPermissions.Assign, NexusCore.Application.Editions.CommercialPermissions.ViewDashboard,
     ];
+
+    [Fact]
+    public async Task TheDashboard_NeedsItsOwnPermission_NotJustTheTaskPermissions()
+    {
+        var plain = await host.UserAsync(host.TenantA, Member.Where(p => p != NexusCore.Application.Editions.CommercialPermissions.ViewDashboard).ToArray());
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(plain, HttpMethod.Get, $"{Prefix}/overview")).StatusCode);
+        var allowed = await host.UserAsync(host.TenantA, Member);
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(allowed, HttpMethod.Get, $"{Prefix}/overview")).StatusCode);
+    }
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;

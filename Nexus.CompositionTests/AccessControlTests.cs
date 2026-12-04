@@ -445,6 +445,7 @@ public sealed class AccessControlTests(AccessControlTests.Host host) : IClassFix
             builder.Services.AddApplication();
             builder.Services.AddInfrastructure(builder.Configuration);
             builder.Services.AddTaskManagement();
+            NexusCore.Application.Editions.CommercialPermissionsExtensions.AddCommercialPermissions(builder.Services);
             builder.Services.AddTaskManagementInfrastructure(builder.Configuration);
             builder.Services.AddSingleton<NexusCore.Application.Identity.Interfaces.IWorkAssignmentScope>(AssignmentScope);
             builder.Services.AddSingleton<NexusCore.Application.Identity.Interfaces.ITaskPosts>(TaskPosts);
