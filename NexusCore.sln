@@ -205,6 +205,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Integrations.TeamCapa
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Integrations.CommercialWork", "Nexus.Integrations.CommercialWork\Nexus.Integrations.CommercialWork.csproj", "{77A894DE-37BF-43A0-B48F-AE8780F05E5C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Integrations.TeamPerformance", "Nexus.Integrations.TeamPerformance\Nexus.Integrations.TeamPerformance.csproj", "{4F033B9B-B88C-412B-BBB4-34A587673C6C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -567,6 +569,10 @@ Global
 		{77A894DE-37BF-43A0-B48F-AE8780F05E5C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{77A894DE-37BF-43A0-B48F-AE8780F05E5C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{77A894DE-37BF-43A0-B48F-AE8780F05E5C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4F033B9B-B88C-412B-BBB4-34A587673C6C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4F033B9B-B88C-412B-BBB4-34A587673C6C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4F033B9B-B88C-412B-BBB4-34A587673C6C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4F033B9B-B88C-412B-BBB4-34A587673C6C}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
