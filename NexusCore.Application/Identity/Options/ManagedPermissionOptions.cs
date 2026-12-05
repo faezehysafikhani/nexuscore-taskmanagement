@@ -18,9 +18,19 @@ public sealed class ManagedPermissionOptions
 
     public List<string> ManagedPermissionModules { get; set; } = [];
 
+    /// <summary>
+    /// Permissions of features that were removed from the product (task requests). Their rows stay in the database -
+    /// the catalogue sync only adds - but no module defines them any more, so nobody lists or assigns them.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RetiredPermissions = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Requests.Submit", "Requests.Handle", "Requests.Manage",
+    };
+
     public bool IsManaged(Permission permission) =>
-        ManagedPermissionModules.Count == 0
-        || ManagedPermissionModules.Contains(permission.Module, StringComparer.OrdinalIgnoreCase);
+        !RetiredPermissions.Contains(permission.Name)
+        && (ManagedPermissionModules.Count == 0
+        || ManagedPermissionModules.Contains(permission.Module, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>The managed ones of <paramref name="permissions"/>.</summary>
     public IReadOnlyList<Permission> Managed(IEnumerable<Permission> permissions) => permissions.Where(IsManaged).ToList();
