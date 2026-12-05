@@ -98,6 +98,10 @@ referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` 
   still refused while the organization uses more than it allows. `GET orders/quote?planCode&months` gives the price before ordering
   (the UI shows it in the confirmation). People with `Membership.Manage` see a banner when the plan ends within 14 days, is in its
   grace days, or has ended (read-only). Columns `Credit` on Orders and Invoices are added to existing tables at start-up.
+* **Where it is in the UI**: the sign-in page has «مشاهده‌ی پلن‌ها و خرید», which opens a public plans page (`GET /api/plans/public`,
+  anonymous, rate limited; shows the public plans, the tax and the text of `Plans:Contact`; the button is hidden where the host sells no
+  plans). Inside, «اشتراک و پلن» is its own menu entry (people with `Membership.View`; our seller with `Plans.Manage` also gets the
+  orders and invoices of every organization), no longer a tab of the security settings.
 * **Not yet**: a real gateway, automatic (recurring) renewal.
 
 ## Rules worth knowing

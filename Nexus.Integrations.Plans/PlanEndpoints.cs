@@ -24,6 +24,10 @@ public static class PlanEndpoints
             return app;
         }
 
+        // Before signing in: what the plans are (no organization data). Rate limited like the sign-in routes.
+        app.MapGet("/api/plans/public", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.PublicAsync(ct)))
+            .WithTags("Plans").AllowAnonymous().RequireRateLimiting(NexusRateLimitPolicies.Auth);
+
         var group = app.MapGroup("/api/plans").WithTags("Plans").RequireAuthorization()
             .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi);
 

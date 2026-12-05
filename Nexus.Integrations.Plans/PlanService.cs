@@ -33,6 +33,9 @@ public sealed record OrderDto(
 /// <summary>What an order would cost: the price, the credit for the unused rest of the current plan, the tax and the total.</summary>
 public sealed record QuoteDto(string PlanCode, string PlanName, int Months, decimal Subtotal, decimal Credit, decimal TaxPercent, decimal Tax, decimal Total, bool IsRenewal);
 
+/// <summary>What the sign-in page shows without signing in: the public plans, the tax and how to reach the seller.</summary>
+public sealed record PublicPlansDto(IReadOnlyList<PlanDto> Plans, decimal TaxPercent, string? Contact);
+
 public sealed record PaymentDto(Guid Id, Guid OrderId, decimal Amount, string Gateway, string Status);
 
 /// <summary>Whether the sandbox gateway is on, and the result a test payment is given.</summary>
@@ -45,6 +48,9 @@ public sealed record InvoiceDto(
 public interface IPlanService
 {
     bool SandboxEnabled { get; }
+
+    /// <summary>The page before signing in: public plans, tax and the seller's contact text (<c>Plans:Contact</c>).</summary>
+    Task<PublicPlansDto> PublicAsync(CancellationToken ct);
 
     /// <summary>The price of an order before it is placed.</summary>
     Task<Result<QuoteDto>> QuoteAsync(Guid tenantId, string planCode, int months, CancellationToken ct);
@@ -426,6 +432,9 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
     }
 
     // ---- payment (sandbox) and invoices
+
+    public async Task<PublicPlansDto> PublicAsync(CancellationToken ct) =>
+        new(await ListAsync(false, ct), TaxPercent, string.IsNullOrWhiteSpace(configuration["Plans:Contact"]) ? null : configuration["Plans:Contact"]!.Trim());
 
     public bool SandboxEnabled => string.Equals(configuration["Plans:Gateway"], "Sandbox", StringComparison.OrdinalIgnoreCase);
 
