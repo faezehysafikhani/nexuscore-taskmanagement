@@ -191,7 +191,7 @@ internal sealed class TaskSplitService(
             return Result.Failure<SplitTaskResultDto>(locked);
         }
 
-        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused)
+        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused or TaskItemStatus.Pending)
         {
             return Result.Failure<SplitTaskResultDto>(Error.Validation("فعالیت متوقف یا خاتمه‌یافته را نمی‌توان تقسیم کرد."));
         }

@@ -119,7 +119,7 @@ public sealed class TaskReminderService(
             .IgnoreQueryFilters()
             .Include(t => t.Assignees)
             .Where(t => t.Recurrence == null && t.ArchivedAtUtc == null
-                        && t.Status != TaskItemStatus.Completed && t.Status != TaskItemStatus.Paused
+                        && t.Status != TaskItemStatus.Completed && t.Status != TaskItemStatus.Paused && t.Status != TaskItemStatus.Pending
                         && t.DueDate >= from && t.DueDate <= to)
             .AsSplitQuery()
             .ToListAsync(cancellationToken);

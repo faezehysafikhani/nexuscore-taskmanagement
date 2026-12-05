@@ -72,7 +72,7 @@ public sealed class TaskAutomationEngine(
     private static string PriorityFa(TaskPriority p) => p switch { TaskPriority.High => "زیاد", TaskPriority.Low => "کم", _ => "متوسط" };
     private static string StatusFa(TaskItemStatus s) => s switch
     {
-        TaskItemStatus.InProgress => "در حال انجام", TaskItemStatus.Paused => "متوقف", TaskItemStatus.Completed => "خاتمه یافته", _ => "شروع نشده",
+        TaskItemStatus.InProgress => "در حال انجام", TaskItemStatus.Paused => "متوقف", TaskItemStatus.Pending => "در انتظار", TaskItemStatus.Completed => "خاتمه یافته", _ => "شروع نشده",
     };
 
     // One run at a time per request: an action's own change never starts the rules again.
@@ -147,7 +147,8 @@ public sealed class TaskAutomationEngine(
                 task.SetPriority(priority);
                 return $"اولویت: {PriorityFa(priority)}";
 
-            case AutomationActionType.SetStatus when action.Status is { } status:
+            // A rule never makes a task pending: that needs a blocker, which only a person registers.
+            case AutomationActionType.SetStatus when action.Status is { } status && status != TaskItemStatus.Pending:
                 task.ChangeStatus(status, now);
                 return $"وضعیت: {StatusFa(status)}";
 

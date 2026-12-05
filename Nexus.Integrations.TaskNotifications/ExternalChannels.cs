@@ -203,6 +203,7 @@ public sealed class TaskOverdueChangeSmsNotifier(IServiceScopeFactory scopeFacto
         TaskItemStatus.Todo => "شروع نشده",
         TaskItemStatus.InProgress => "درحال اجرا",
         TaskItemStatus.Paused => "متوقف",
+        TaskItemStatus.Pending => "در انتظار",
         TaskItemStatus.Completed => "خاتمه یافته",
         _ => status.ToString(),
     };
@@ -280,6 +281,7 @@ public sealed class TaskOverdueChangeSmsNotifier(IServiceScopeFactory scopeFacto
             {
                 TaskItemStatus.Completed => "فعالیت خاتمه یافت و از فهرست «موعد گذشته» خارج شد.",
                 TaskItemStatus.Paused => "فعالیت متوقف شد و دیگر «موعد گذشته» حساب نمی‌شود.",
+                TaskItemStatus.Pending => "فعالیت در انتظار قرار گرفت و دیگر «موعد گذشته» حساب نمی‌شود.",
                 _ => "فعالیت هنوز «موعد گذشته» است و ادامه دارد.",
             };
             var responsibleNames = string.Join("، ", task.ResponsibleUserIds.Select(NameOf));

@@ -77,6 +77,7 @@ public sealed record TaskReportSummary(
     int Overdue,
     int Normal,
     int Project,
-    int Recurring);
+    int Recurring,
+    int Pending = 0);
 
 public sealed record TaskReportDto(TaskReportSummary Summary, IReadOnlyList<TaskReportRow> Rows, bool Truncated);

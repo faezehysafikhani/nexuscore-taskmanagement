@@ -323,7 +323,7 @@ public sealed class TaskItem : AuditableEntity<Guid>
     public void StartSla(DateTimeOffset dueAtUtc)
     {
         SlaDueAtUtc = dueAtUtc;
-        SlaPausedAtUtc = Status == TaskItemStatus.Paused ? DateTimeOffset.UtcNow : null;
+        SlaPausedAtUtc = IsHeldStatus(Status) ? DateTimeOffset.UtcNow : null;
         SlaBreachedAtUtc = null;
     }
 
@@ -421,16 +421,19 @@ public sealed class TaskItem : AuditableEntity<Guid>
 
     public void SetPriority(TaskPriority priority) => Priority = priority;
 
+    /// <summary>Paused and pending tasks are held: their SLA clock stops and they are not overdue.</summary>
+    public static bool IsHeldStatus(TaskItemStatus status) => status is TaskItemStatus.Paused or TaskItemStatus.Pending;
+
     public void ChangeStatus(TaskItemStatus status, DateTimeOffset nowUtc)
     {
         // The SLA clock stops while the task is paused and runs on again afterwards.
         if (SlaDueAtUtc is not null)
         {
-            if (status == TaskItemStatus.Paused && SlaPausedAtUtc is null)
+            if (IsHeldStatus(status) && SlaPausedAtUtc is null)
             {
                 SlaPausedAtUtc = nowUtc;
             }
-            else if (status != TaskItemStatus.Paused && SlaPausedAtUtc is { } pausedAt)
+            else if (!IsHeldStatus(status) && SlaPausedAtUtc is { } pausedAt)
             {
                 SlaDueAtUtc += nowUtc - pausedAt;
                 SlaPausedAtUtc = null;

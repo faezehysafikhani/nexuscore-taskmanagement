@@ -15,6 +15,7 @@ and the UI hides its screen (the UI reads `/api/platform/edition`).
 | `TaskPool` | Creator posts an unassigned task, anyone takes it (atomic claim), capacity warning | `/api/task-pool` | `commercial_work.PoolTasks` |
 | `PerformanceReport` | Completed / on time / late / returned from review per subordinate | `GET /api/team-performance` | none |
 | `Escalation` | Attention list: overdue, idle, stuck in review, due soon and unstarted (read-only, no messages sent) | `GET /api/team-attention` | none |
+| `PendingStatus` | «در انتظار»: a fifth task status tied to the blocker (held like paused; set by registering a blocker, left by clearing it or changing status) | the existing status routes | none (status value 4) |
 | `Okr` | Objectives, key results (numeric with check-ins, or task-linked), pace against the period | `/api/okr` | `commercial_work.Objectives`, `KeyResults`, `KeyResultTasks`, `KeyResultCheckIns` |
 
 ## Who sees what (permissions)

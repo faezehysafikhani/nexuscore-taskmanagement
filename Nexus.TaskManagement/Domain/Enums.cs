@@ -1,12 +1,19 @@
 namespace Nexus.TaskManagement.Domain;
 
-/// <summary>Mirrors the UI's TaskStatus union ('todo' | 'in_progress' | 'paused' | 'completed').</summary>
+/// <summary>Mirrors the UI's TaskStatus union ('todo' | 'in_progress' | 'paused' | 'completed' | 'pending').</summary>
 public enum TaskItemStatus
 {
     Todo = 0,
     InProgress = 1,
     Paused = 2,
-    Completed = 3
+    Completed = 3,
+
+    /// <summary>
+    /// «در انتظار»: the work cannot go on because of something outside it - the task's blocker. Held like <see cref="Paused"/>
+    /// (the SLA clock stops, never overdue, not reminded, not handed off or split). Commercial edition only
+    /// (<c>CommercialFeature.PendingStatus</c>); it is set by registering a blocker, or by hand once a blocker is registered.
+    /// </summary>
+    Pending = 4
 }
 
 /// <summary>Mirrors the UI's Priority union ('low' | 'medium' | 'high').</summary>

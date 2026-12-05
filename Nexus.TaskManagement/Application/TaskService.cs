@@ -26,7 +26,8 @@ public sealed class TaskService(
     IUserReachScope reachScope,
     IRecurrenceCalculator calendar,
     ISchedulingDayPolicy? schedulingDays = null,
-    ITaskSplitProgress? splitProgress = null) : ITaskService, ITaskAssembler
+    ITaskSplitProgress? splitProgress = null,
+    NexusCore.Application.Editions.IEditionFeatures? features = null) : ITaskService, ITaskAssembler
 {
     /// <summary>
     /// Seeing a task (owner, assignee, collaborator, team) lets a user work on it; changing what
@@ -746,7 +747,12 @@ public sealed class TaskService(
             return Result.Failure<TaskDto>(Error.Conflict("This task is waiting for review; it is completed when the review approves it."));
         }
 
-        var refusal = await TaskPlanningRules.CheckAsync(planning, task, newStatus, currentUser.UserId, cancellationToken, custom?.Id);
+        if (newStatus == TaskItemStatus.Pending && !PendingStatus.Enabled(features))
+        {
+            return Result.Failure<TaskDto>(Error.Validation("The pending status is not available."));
+        }
+
+        var refusal = await TaskPlanningRules.CheckAsync(planning, task, newStatus, currentUser.UserId, cancellationToken);
         if (refusal is not null)
         {
             return Result.Failure<TaskDto>(Error.Conflict(refusal));
@@ -754,7 +760,7 @@ public sealed class TaskService(
 
         var previous = task.Status;
         // Leaving the pending status ends the blocker it stood for.
-        if (PendingStatus.IsPending(task) && custom?.Id != task.CustomStatusId)
+        if (previous == TaskItemStatus.Pending && newStatus != TaskItemStatus.Pending)
         {
             task.SetBlockedReason(null);
         }

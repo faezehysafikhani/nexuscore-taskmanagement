@@ -18,7 +18,6 @@ public sealed class TaskPlanningService(
     ITaskAccessScope access,
     ITaskActivityService activity,
     ICurrentUserContext currentUser,
-    ITaskStatusRepository? statusRepository = null,
     NexusCore.Application.Editions.IEditionFeatures? features = null) : ITaskPlanningService
 {
     public const int MaxCriteria = 50;
@@ -153,7 +152,7 @@ public sealed class TaskPlanningService(
     /// </summary>
     private async Task SyncPendingAsync(TaskItem task, CancellationToken cancellationToken)
     {
-        if (statusRepository is null || !PendingStatus.Enabled(features) || task.IsInReview)
+        if (!PendingStatus.Enabled(features) || task.IsInReview)
         {
             return;
         }
@@ -162,14 +161,13 @@ public sealed class TaskPlanningService(
         {
             if (task.Status is TaskItemStatus.Todo or TaskItemStatus.InProgress)
             {
-                var pending = await PendingStatus.EnsureAsync(statusRepository, unitOfWork, task.TenantId, cancellationToken);
-                await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(null, pending.Id), cancellationToken);
+                await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(TaskItemStatus.Pending), cancellationToken);
             }
 
             return;
         }
 
-        if (PendingStatus.IsPending(task))
+        if (task.Status == TaskItemStatus.Pending)
         {
             // Back to work; when the in-progress limit refuses, it waits as not started.
             var back = await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(TaskItemStatus.InProgress), cancellationToken);
@@ -316,9 +314,9 @@ public static class TaskPlanningRules
 {
     /// <summary>A refusal message for moving the task to <paramref name="newStatus"/>, or null when it may.</summary>
     public static async Task<string?> CheckAsync(
-        ITaskPlanningRepository repository, TaskItem task, TaskItemStatus newStatus, Guid? actingUserId, CancellationToken cancellationToken, Guid? customStatusId = null)
+        ITaskPlanningRepository repository, TaskItem task, TaskItemStatus newStatus, Guid? actingUserId, CancellationToken cancellationToken)
     {
-        if (customStatusId is { } custom && custom == PendingStatus.IdFor(task.TenantId) && string.IsNullOrWhiteSpace(task.BlockedReason))
+        if (newStatus == TaskItemStatus.Pending && string.IsNullOrWhiteSpace(task.BlockedReason))
         {
             return "Register the blocker first: a task is pending because of something in its way.";
         }

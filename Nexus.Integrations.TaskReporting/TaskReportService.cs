@@ -229,7 +229,8 @@ public sealed class TaskReportService(
             overdue,
             total - recurring - project,
             project,
-            recurring);
+            recurring,
+            CountOf(TaskItemStatus.Pending));
 
         // --- rows
         var loaded = await tasks
@@ -368,6 +369,7 @@ public sealed class TaskReportService(
         "todo" => TaskItemStatus.Todo,
         "in_progress" => TaskItemStatus.InProgress,
         "paused" => TaskItemStatus.Paused,
+        "pending" => TaskItemStatus.Pending,
         "completed" => TaskItemStatus.Completed,
         _ => null
     };
@@ -376,6 +378,7 @@ public sealed class TaskReportService(
     {
         TaskItemStatus.InProgress => "in_progress",
         TaskItemStatus.Paused => "paused",
+        TaskItemStatus.Pending => "pending",
         TaskItemStatus.Completed => "completed",
         _ => "todo"
     };

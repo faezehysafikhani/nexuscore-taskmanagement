@@ -36,7 +36,7 @@ public sealed class TaskHandoffService(
         if (TaskSplitLock.Check(task) is { } splitLock) return Result.Failure(splitLock);
         if (!(access.CanManage(task) || task.IsResponsible(me)))
             return Result.Failure(Error.Forbidden("فقط مالک، مسئول یا مدیر فعالیت می‌تواند آن را ارجاع دهد."));
-        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused) return Result.Failure(Error.Validation("فعالیت متوقف یا خاتمه‌یافته را نمی‌توان ارجاع داد."));
+        if (task.Status is TaskItemStatus.Completed or TaskItemStatus.Paused or TaskItemStatus.Pending) return Result.Failure(Error.Validation("فعالیت متوقف یا خاتمه‌یافته را نمی‌توان ارجاع داد."));
 
         // The same rules as giving a task to someone in the ordinary way: an active person of the organization,
         // of the user's own company where that is enforced, and - where the product limits it - only at the user's
