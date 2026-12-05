@@ -131,6 +131,42 @@ public sealed class ProjectOwnershipTests
     }
 
     [Fact]
+    public async Task A_team_member_changes_only_their_own_items_and_sees_only_their_own_drafts()
+    {
+        var project = NewProject();
+        var db = new RiskManagementDbContext(new DbContextOptionsBuilder<RiskManagementDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        RiskService As(Guid? user, params string[] permissions) => new(new RiskRepository(db), db, new NoApproval(), new RiskSettingsRepository(db), Authorizer(project, user, true, permissions));
+        async Task<Guid> MadeBy(Guid user, string text)
+        {
+            var made = await As(user).CreateAsync(new CreateRiskRequest(Tenant, project.Id, text, 3, 3, 3, null, null), default);
+            Assert.True(made.IsSuccess);
+            var risk = await db.Risks.SingleAsync(r => r.Id == made.Value!.Id);
+            risk.CreatedByUserId = user; // what the audit interceptor stamps on a real database
+            await db.SaveChangesAsync();
+            return risk.Id;
+        }
+
+        var managers = await MadeBy(Manager, "manager's draft");
+        var members = await MadeBy(Member, "member's draft");
+
+        // Someone else's item is refused, one's own is not; the manager manages every item.
+        Assert.Equal("project.forbidden", (await As(Member).DeleteAsync(managers, default)).Error.Code);
+        Assert.Equal("project.forbidden", (await As(Member).SubmitForApprovalAsync(managers, default)).Error.Code);
+        Assert.Equal("project.forbidden", (await As(Member).UpdateAsync(managers, new UpdateRiskRequest("x", 3, 3, 3, null, null), default)).Error.Code);
+
+        // A draft is seen by its maker and the managers only.
+        Assert.Equal([members], (await As(Member).ListByProjectAsync(project.Id, default)).Value!.Select(r => r.Id));
+        Assert.Equal(2, (await As(Manager).ListByProjectAsync(project.Id, default)).Value!.Count);
+        Assert.Equal(2, (await As(Admin, ProjectPermissions.ManageAll).ListForProjectsAsync(new ListRisksForProjectsRequest([project.Id]), default)).Value!.Count);
+
+        Assert.True((await As(Member).SubmitForApprovalAsync(members, default)).IsSuccess);
+        Assert.True((await As(Manager).SubmitForApprovalAsync(managers, default)).IsSuccess);
+        Assert.Equal(2, (await As(Member).ListByProjectAsync(project.Id, default)).Value!.Count); // sent items are everyone's
+        Assert.True((await As(Member).DeleteAsync(members, default)).IsSuccess);
+        Assert.True((await As(Manager).DeleteAsync(managers, default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task Stakeholders_and_delay_reasons_follow_the_same_rule()
     {
         var project = NewProject();
@@ -144,7 +180,8 @@ public sealed class ProjectOwnershipTests
         var madeStakeholder = await Stakeholders(Manager).CreateAsync(stakeholder, default);
         Assert.True(madeStakeholder.IsSuccess);
         Assert.Equal("project.forbidden", (await Stakeholders(Outsider).DeleteAsync(madeStakeholder.Value!.Id, default)).Error.Code);
-        Assert.True((await Stakeholders(Member).DeleteAsync(madeStakeholder.Value.Id, default)).IsSuccess);
+        Assert.Equal("project.forbidden", (await Stakeholders(Member).DeleteAsync(madeStakeholder.Value.Id, default)).Error.Code); // not the member's own
+        Assert.True((await Stakeholders(Manager).DeleteAsync(madeStakeholder.Value.Id, default)).IsSuccess);
 
         var delay = new CreateDelayReasonRequest(Tenant, project.Id, Day, DelayRootCause.Other, "late", null, null, null);
         Assert.Equal("project.forbidden", (await Delays(Outsider).CreateAsync(delay, default)).Error.Code);

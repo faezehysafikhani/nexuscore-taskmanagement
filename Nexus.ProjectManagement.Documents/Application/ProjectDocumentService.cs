@@ -34,7 +34,7 @@ public sealed class ProjectDocumentService(
             return Result.Success<IReadOnlyList<ProjectDocumentDto>>([]);
         }
 
-        var items = await repository.ListByProjectsAsync(tenantId, ids, cancellationToken);
+        var items = await ownership.VisibleAsync(await repository.ListByProjectsAsync(tenantId, ids, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<ProjectDocumentDto>>(items.Select(ToDto).ToList());
     }
 
@@ -54,7 +54,7 @@ public sealed class ProjectDocumentService(
             return Result.Failure<IReadOnlyList<ProjectDocumentDto>>(notAllowed);
         }
 
-        var documents = await repository.ListByProjectAsync(tenantId, projectId, cancellationToken);
+        var documents = await ownership.VisibleAsync(await repository.ListByProjectAsync(tenantId, projectId, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<ProjectDocumentDto>>(documents.Select(ToDto).ToList());
     }
 
@@ -126,7 +126,7 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentDto>(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentDto>(denied);
         }
@@ -182,7 +182,7 @@ public sealed class ProjectDocumentService(
             return Result.Failure(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -237,7 +237,7 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentVersionDto>(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentVersionDto>(denied);
         }
@@ -324,7 +324,7 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentDto>(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(document.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentDto>(denied);
         }

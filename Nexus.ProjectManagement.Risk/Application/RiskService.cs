@@ -33,7 +33,7 @@ public sealed class RiskService(
             return Result.Failure<IReadOnlyList<RiskDto>>(notAllowed);
         }
 
-        var risks = await repository.ListByProjectAsync(projectId, cancellationToken);
+        var risks = await ownership.VisibleAsync(await repository.ListByProjectAsync(projectId, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         var settings = await SettingsForAsync([projectId], cancellationToken);
         return Result.Success<IReadOnlyList<RiskDto>>(risks.Select(risk => ToDto(risk, settings)).ToList());
     }
@@ -47,7 +47,7 @@ public sealed class RiskService(
             return Result.Success<IReadOnlyList<RiskDto>>([]);
         }
 
-        var risks = await repository.ListByProjectsAsync(ids, cancellationToken);
+        var risks = await ownership.VisibleAsync(await repository.ListByProjectsAsync(ids, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         var settings = await SettingsForAsync(ids, cancellationToken);
         return Result.Success<IReadOnlyList<RiskDto>>(risks.Select(risk => ToDto(risk, settings)).ToList());
     }
@@ -133,7 +133,7 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<RiskDto>(denied);
         }
@@ -174,7 +174,7 @@ public sealed class RiskService(
             return Result.Failure(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -204,7 +204,7 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(notAllowed);
         }
 
-        if (await ownership.ContributeAsync(risk.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<RiskDto>(denied);
         }
