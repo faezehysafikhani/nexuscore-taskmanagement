@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Nexus.TaskManagement.Application;
-using Nexus.TaskManagement.Application.Dtos;
+using Microsoft.Extensions.Configuration;
 using NexusCore.SharedKernel.Results;
 using System.Text.RegularExpressions;
 
@@ -19,20 +18,48 @@ public sealed record SubscriptionDto(
     string Status, bool Legacy, string? PlanCode, string? PlanName, bool IsTrial, DateOnly? StartsOn, DateOnly? ValidUntil, DateOnly? GraceEndsOn,
     int? DaysLeft, IReadOnlyList<string> Features, bool TrialAvailable);
 
-/// <summary>Give the organization a plan for <see cref="Months"/> months, or the 14-day trial.</summary>
-public sealed record AssignPlanRequest(string PlanCode, int? Months = null, bool Trial = false);
+/// <summary>The seller gives an organization a plan for <see cref="Months"/> months.</summary>
+public sealed record AssignPlanRequest(string PlanCode, int? Months = null);
+
+/// <summary>An organization's order: the plan and how many months (1, 3, 6 or 12); the reference is free text for the seller.</summary>
+public sealed record CreateOrderRequest(string PlanCode, int Months, string? Reference = null);
+
+public sealed record DecideOrderRequest(string? Note);
+
+public sealed record OrderDto(
+    Guid Id, Guid TenantId, string PlanCode, string PlanName, int Months, decimal Subtotal, decimal TaxPercent, decimal Tax, decimal Total,
+    string? Reference, string Status, Guid RequestedByUserId, string? RequestedByName, DateTimeOffset CreatedAtUtc, DateTimeOffset? DecidedAtUtc, string? DecisionNote);
 
 public interface IPlanService
 {
     Task<IReadOnlyList<PlanDto>> ListAsync(bool includeHidden, CancellationToken ct);
     Task<Result<PlanDto>> SaveAsync(Guid? id, SavePlanRequest request, CancellationToken ct);
     Task<SubscriptionDto> GetSubscriptionAsync(Guid tenantId, CancellationToken ct);
+
+    /// <summary>The organization's own 14-day trial (once).</summary>
+    Task<Result<SubscriptionDto>> StartTrialAsync(Guid tenantId, CancellationToken ct);
+
+    /// <summary>The seller gives an organization a plan without an order.</summary>
     Task<Result<SubscriptionDto>> AssignAsync(Guid tenantId, AssignPlanRequest request, CancellationToken ct);
+
+    Task<Result<OrderDto>> CreateOrderAsync(Guid tenantId, Guid userId, CreateOrderRequest request, CancellationToken ct);
+    Task<IReadOnlyList<OrderDto>> ListMyOrdersAsync(Guid tenantId, CancellationToken ct);
+    Task<Result<OrderDto>> CancelOrderAsync(Guid tenantId, Guid userId, Guid id, CancellationToken ct);
+
+    /// <summary>Every organization's orders, newest first (the seller's view).</summary>
+    Task<IReadOnlyList<OrderDto>> ListAllOrdersAsync(OrderStatus? status, CancellationToken ct);
+    Task<Result<OrderDto>> ApproveOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct);
+    Task<Result<OrderDto>> RejectOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct);
 }
 
-public sealed partial class PlanService(PlansDbContext db, IMembershipService membership, PlanStateStore store, TimeProvider clock) : IPlanService
+public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGateway membership, PlanStateStore store, TimeProvider clock, IConfiguration configuration) : IPlanService
 {
+    public static readonly int[] OrderMonths = [1, 3, 6, 12];
+
     private DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+
+    /// <summary>The value-added tax on an order, in percent (<c>Plans:TaxPercent</c>, 10 when unset).</summary>
+    private decimal TaxPercent => configuration.GetValue<decimal?>("Plans:TaxPercent") is { } t and >= 0 and <= 100 ? t : 10m;
 
     [GeneratedRegex("^[a-z0-9][a-z0-9_-]{1,49}$")]
     private static partial Regex CodePattern();
@@ -114,73 +141,72 @@ public sealed partial class PlanService(PlansDbContext db, IMembershipService me
         s.Status.ToString(), s.Status == PlanStatus.Legacy, s.PlanCode, s.PlanName, s.IsTrial, s.StartsOn, s.ValidUntil, s.GraceEndsOn, s.DaysLeft,
         s.Features is null ? PlanFeatures.Sellable : s.Features.OrderBy(f => f).ToList(), trialAvailable);
 
+    // ---- giving an organization a plan (the seller, an approved order, the trial)
+
+    public async Task<Result<SubscriptionDto>> StartTrialAsync(Guid tenantId, CancellationToken ct)
+    {
+        var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == PlansSchema.TrialCode, ct);
+        return plan is null
+            ? Result.Failure<SubscriptionDto>(Error.NotFound("The trial plan is not set up."))
+            : await ActivateAsync(tenantId, plan, 1, trial: true, ct);
+    }
+
     public async Task<Result<SubscriptionDto>> AssignAsync(Guid tenantId, AssignPlanRequest request, CancellationToken ct)
     {
-        var today = Today;
-        var code = request.Trial ? PlansSchema.TrialCode : (request.PlanCode ?? string.Empty).Trim().ToLowerInvariant();
+        var code = (request.PlanCode ?? string.Empty).Trim().ToLowerInvariant();
         var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == code, ct);
-        if (plan is null || (!request.Trial && !plan.IsActive))
+        if (plan is null || !plan.IsActive)
         {
             return Result.Failure<SubscriptionDto>(Error.NotFound("Plan not found."));
         }
 
-        if (request.Trial && plan.Code != PlansSchema.TrialCode)
-        {
-            return Result.Failure<SubscriptionDto>(Error.NotFound("The trial plan is not set up."));
-        }
-
-        if (!request.Trial && plan.Code == PlansSchema.TrialCode)
+        if (plan.Code == PlansSchema.TrialCode)
         {
             return Result.Failure<SubscriptionDto>(Error.Validation("The trial plan is started as a trial."));
         }
 
         var months = request.Months ?? 1;
-        if (!request.Trial && months is < 1 or > 60)
-        {
-            return Result.Failure<SubscriptionDto>(Error.Validation("A plan is bought for 1 to 60 months."));
-        }
+        return months is < 1 or > 60
+            ? Result.Failure<SubscriptionDto>(Error.Validation("A plan is given for 1 to 60 months."))
+            : await ActivateAsync(tenantId, plan, months, trial: false, ct);
+    }
 
+    private async Task<Result<SubscriptionDto>> ActivateAsync(Guid tenantId, Plan plan, int months, bool trial, CancellationToken ct)
+    {
+        var today = Today;
         var current = await db.Subscriptions.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
-        if (request.Trial && current?.TrialUsedOn is not null)
+        if (trial && current?.TrialUsedOn is not null)
         {
             return Result.Failure<SubscriptionDto>(Error.Conflict("This organization has had its trial already."));
         }
 
         // Moving to a smaller plan only when what the organization uses fits in it.
-        var usage = (await membership.GetAsync(ct)).Value?.Usage;
-        if (usage is not null)
+        var (users, bytes) = await membership.UsageAsync(tenantId, ct);
+        if (plan.MaxUsers is { } maxUsers && users > maxUsers)
         {
-            if (plan.MaxUsers is { } maxUsers && usage.ActiveUsers > maxUsers)
-            {
-                return Result.Failure<SubscriptionDto>(Error.Conflict($"The organization has {usage.ActiveUsers} users, more than this plan's {maxUsers}; deactivate some first."));
-            }
+            return Result.Failure<SubscriptionDto>(Error.Conflict($"The organization has {users} users, more than this plan's {maxUsers}; deactivate some first."));
+        }
 
-            if (plan.MaxStorageMb is { } maxMb && usage.StorageBytes > maxMb * 1024L * 1024L)
-            {
-                return Result.Failure<SubscriptionDto>(Error.Conflict("The organization uses more file space than this plan allows; delete some files first."));
-            }
+        if (plan.MaxStorageMb is { } maxMb && bytes > maxMb * 1024L * 1024L)
+        {
+            return Result.Failure<SubscriptionDto>(Error.Conflict("The organization uses more file space than this plan allows; delete some files first."));
         }
 
         // A renewal of the same plan continues from where it ends; anything else starts today.
         var start = today;
         var renewal = false;
-        if (!request.Trial && current is { IsTrial: false, ValidUntil: { } until } && current.PlanId == plan.Id && until >= today)
+        if (!trial && current is { IsTrial: false, ValidUntil: { } until } && current.PlanId == plan.Id && until >= today)
         {
             start = until.AddDays(1);
             renewal = true;
         }
 
-        var validUntil = request.Trial ? today.AddDays(PlanAccess.TrialDays - 1) : start.AddMonths(months).AddDays(-1);
+        var validUntil = trial ? today.AddDays(PlanAccess.TrialDays - 1) : start.AddMonths(months).AddDays(-1);
 
         // The limits and the end date go to the organization's membership, which the user and file limits already read; its end
         // is the end of the grace days, so those still work until then.
-        var set = await membership.SetAsync(new SetMembershipRequest(
-            plan.Name, plan.MaxUsers, plan.MaxStorageMb, renewal ? current!.StartsOn : today, validUntil.AddDays(PlanAccess.GraceDays),
-            $"plan:{plan.Code}"), ct);
-        if (set.IsFailure)
-        {
-            return Result.Failure<SubscriptionDto>(set.Error);
-        }
+        await membership.SetAsync(tenantId, plan.Name, plan.MaxUsers, plan.MaxStorageMb, renewal ? current!.StartsOn : today,
+            validUntil.AddDays(PlanAccess.GraceDays), $"plan:{plan.Code}", ct);
 
         if (current is null)
         {
@@ -191,11 +217,161 @@ public sealed partial class PlanService(PlansDbContext db, IMembershipService me
         current.PlanId = plan.Id;
         current.StartsOn = renewal ? current.StartsOn : today;
         current.ValidUntil = validUntil;
-        current.IsTrial = request.Trial;
-        current.TrialUsedOn = request.Trial ? today : current.TrialUsedOn;
+        current.IsTrial = trial;
+        current.TrialUsedOn = trial ? today : current.TrialUsedOn;
         current.UpdatedAtUtc = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
         store.Invalidate(tenantId);
         return Result.Success(await GetSubscriptionAsync(tenantId, ct));
+    }
+
+    // ---- orders
+
+    /// <summary>What an order for the plan costs: a year uses the yearly price, any other length the monthly price for each month.</summary>
+    public static decimal Subtotal(Plan plan, int months) => months == 12 ? plan.YearlyPrice : plan.MonthlyPrice * months;
+
+    public async Task<Result<OrderDto>> CreateOrderAsync(Guid tenantId, Guid userId, CreateOrderRequest request, CancellationToken ct)
+    {
+        var code = (request.PlanCode ?? string.Empty).Trim().ToLowerInvariant();
+        var plan = await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Code == code, ct);
+        if (plan is null || !plan.IsActive || !plan.IsPublic)
+        {
+            return Result.Failure<OrderDto>(Error.NotFound("Plan not found."));
+        }
+
+        if (!OrderMonths.Contains(request.Months) || (request.Reference?.Length ?? 0) > 300)
+        {
+            return Result.Failure<OrderDto>(Error.Validation("An order is for 1, 3, 6 or 12 months; the note is at most 300 characters."));
+        }
+
+        if (await db.Orders.AnyAsync(o => o.TenantId == tenantId && o.Status == OrderStatus.Pending, ct))
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("There is an open order already; wait for its answer or cancel it."));
+        }
+
+        // Refused now rather than when the seller looks at it.
+        var (users, bytes) = await membership.UsageAsync(tenantId, ct);
+        if ((plan.MaxUsers is { } mu && users > mu) || (plan.MaxStorageMb is { } ms && bytes > ms * 1024L * 1024L))
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("The organization uses more users or file space than this plan allows."));
+        }
+
+        var subtotal = Subtotal(plan, request.Months);
+        var percent = TaxPercent;
+        var tax = Math.Round(subtotal * percent / 100m, 0, MidpointRounding.AwayFromZero);
+        var order = new PlanOrder
+        {
+            Id = Guid.NewGuid(), TenantId = tenantId, PlanId = plan.Id, PlanCode = plan.Code, PlanName = plan.Name, Months = request.Months,
+            Subtotal = subtotal, TaxPercent = percent, Tax = tax, Total = subtotal + tax,
+            Reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim(),
+            Status = OrderStatus.Pending, RequestedByUserId = userId, CreatedAtUtc = clock.GetUtcNow(),
+        };
+        db.Orders.Add(order);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // The one-open-order index caught a second order placed at the same moment.
+            db.Entry(order).State = EntityState.Detached;
+            return Result.Failure<OrderDto>(Error.Conflict("There is an open order already; wait for its answer or cancel it."));
+        }
+
+        return Result.Success(await ToDtoAsync(order, ct));
+    }
+
+    public async Task<IReadOnlyList<OrderDto>> ListMyOrdersAsync(Guid tenantId, CancellationToken ct) =>
+        await ToDtosAsync(Newest(await db.Orders.AsNoTracking().Where(o => o.TenantId == tenantId).ToListAsync(ct), 100), ct);
+
+    public async Task<IReadOnlyList<OrderDto>> ListAllOrdersAsync(OrderStatus? status, CancellationToken ct) =>
+        await ToDtosAsync(Newest(await db.Orders.AsNoTracking().Where(o => status == null || o.Status == status).ToListAsync(ct), 200), ct);
+
+    // Sorted here: the date is a DateTimeOffset, which not every database can sort by.
+    private static IReadOnlyList<PlanOrder> Newest(List<PlanOrder> orders, int take) => orders.OrderByDescending(o => o.CreatedAtUtc).Take(take).ToList();
+
+    public async Task<Result<OrderDto>> CancelOrderAsync(Guid tenantId, Guid userId, Guid id, CancellationToken ct)
+    {
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id && o.TenantId == tenantId, ct);
+        if (order is null)
+        {
+            return Result.Failure<OrderDto>(Error.NotFound("Order not found."));
+        }
+
+        var changed = await db.Orders.Where(o => o.Id == id && o.Status == OrderStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Cancelled).SetProperty(o => o.DecidedAtUtc, clock.GetUtcNow()).SetProperty(o => o.DecidedByUserId, userId), ct);
+        return changed == 0
+            ? Result.Failure<OrderDto>(Error.Conflict("The order has been decided already."))
+            : Result.Success(await ToDtoAsync(await db.Orders.AsNoTracking().FirstAsync(o => o.Id == id, ct), ct));
+    }
+
+    public async Task<Result<OrderDto>> ApproveOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct)
+    {
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, ct);
+        if (order is null)
+        {
+            return Result.Failure<OrderDto>(Error.NotFound("Order not found."));
+        }
+
+        var plan = await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == order.PlanId, ct);
+        if (plan is null)
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("The plan of this order no longer exists."));
+        }
+
+        // Taking the order is one conditional update, so two approvals at once cannot both give the plan.
+        var now = clock.GetUtcNow();
+        var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        var taken = await db.Orders.Where(o => o.Id == id && o.Status == OrderStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Approved).SetProperty(o => o.DecidedByUserId, staffUserId)
+                .SetProperty(o => o.DecidedAtUtc, now).SetProperty(o => o.DecisionNote, note), ct);
+        if (taken == 0)
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("The order has been decided already."));
+        }
+
+        db.ChangeTracker.Clear();
+        var activated = await ActivateAsync(order.TenantId, plan, order.Months, trial: false, ct);
+        if (activated.IsFailure)
+        {
+            // The plan could not be given (the organization uses more than it allows now): the order goes back to waiting.
+            await db.Orders.Where(o => o.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Pending).SetProperty(o => o.DecidedByUserId, (Guid?)null)
+                    .SetProperty(o => o.DecidedAtUtc, (DateTimeOffset?)null).SetProperty(o => o.DecisionNote, (string?)null), ct);
+            return Result.Failure<OrderDto>(activated.Error);
+        }
+
+        return Result.Success(await ToDtoAsync(await db.Orders.AsNoTracking().FirstAsync(o => o.Id == id, ct), ct));
+    }
+
+    public async Task<Result<OrderDto>> RejectOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Note) || request.Note.Length > 500)
+        {
+            return Result.Failure<OrderDto>(Error.Validation("Say why the order is rejected (at most 500 characters)."));
+        }
+
+        if (!await db.Orders.AnyAsync(o => o.Id == id, ct))
+        {
+            return Result.Failure<OrderDto>(Error.NotFound("Order not found."));
+        }
+
+        var now = clock.GetUtcNow();
+        var note = request.Note.Trim();
+        var changed = await db.Orders.Where(o => o.Id == id && o.Status == OrderStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Rejected).SetProperty(o => o.DecidedByUserId, staffUserId)
+                .SetProperty(o => o.DecidedAtUtc, now).SetProperty(o => o.DecisionNote, note), ct);
+        return changed == 0
+            ? Result.Failure<OrderDto>(Error.Conflict("The order has been decided already."))
+            : Result.Success(await ToDtoAsync(await db.Orders.AsNoTracking().FirstAsync(o => o.Id == id, ct), ct));
+    }
+
+    private async Task<OrderDto> ToDtoAsync(PlanOrder order, CancellationToken ct) => (await ToDtosAsync([order], ct))[0];
+
+    private async Task<IReadOnlyList<OrderDto>> ToDtosAsync(IReadOnlyList<PlanOrder> orders, CancellationToken ct)
+    {
+        var names = await membership.NamesAsync(orders.Select(o => o.RequestedByUserId).Distinct().ToList(), ct);
+        return orders.Select(o => new OrderDto(o.Id, o.TenantId, o.PlanCode, o.PlanName, o.Months, o.Subtotal, o.TaxPercent, o.Tax, o.Total, o.Reference,
+            o.Status.ToString(), o.RequestedByUserId, names.GetValueOrDefault(o.RequestedByUserId), o.CreatedAtUtc, o.DecidedAtUtc, o.DecisionNote)).ToList();
     }
 }

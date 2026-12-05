@@ -42,6 +42,31 @@ public static class PlansSchema
                 CONSTRAINT [PK_Subscriptions] PRIMARY KEY ([TenantId]));
             CREATE INDEX [IX_Subscriptions_PlanId] ON [plans].[Subscriptions] ([PlanId]);
         END
+        IF OBJECT_ID(N'[plans].[Orders]') IS NULL
+        BEGIN
+            CREATE TABLE [plans].[Orders] (
+                [Id] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [PlanId] uniqueidentifier NOT NULL,
+                [PlanCode] nvarchar(50) NOT NULL,
+                [PlanName] nvarchar(100) NOT NULL,
+                [Months] int NOT NULL,
+                [Subtotal] decimal(18,0) NOT NULL,
+                [TaxPercent] decimal(5,2) NOT NULL,
+                [Tax] decimal(18,0) NOT NULL,
+                [Total] decimal(18,0) NOT NULL,
+                [Reference] nvarchar(300) NULL,
+                [Status] int NOT NULL,
+                [RequestedByUserId] uniqueidentifier NOT NULL,
+                [CreatedAtUtc] datetimeoffset NOT NULL,
+                [DecidedByUserId] uniqueidentifier NULL,
+                [DecidedAtUtc] datetimeoffset NULL,
+                [DecisionNote] nvarchar(500) NULL,
+                CONSTRAINT [PK_Orders] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_Orders_TenantId_Status] ON [plans].[Orders] ([TenantId], [Status]);
+            -- One open order per organization, whatever the code does.
+            CREATE UNIQUE INDEX [UX_Orders_OnePendingPerTenant] ON [plans].[Orders] ([TenantId]) WHERE [Status] = 0;
+        END
         """;
 
     public const string TrialCode = "trial";

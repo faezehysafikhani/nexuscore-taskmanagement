@@ -15,12 +15,16 @@ public static class CommercialPermissions
     public const string ViewTeamPerformance = "TeamPerformance.View";
     public const string ViewTeamAttention = "TeamAttention.View";
 
+    /// <summary>Ours, the seller's: the plan catalogue, every organization's orders and giving an organization a plan. Not for a customer's administrator.</summary>
+    public const string ManagePlans = "Plans.Manage";
+
     public static IReadOnlyList<PermissionDefinition> All { get; } =
     [
         new(ViewDashboard, "CommercialEdition", "مشاهده داشبورد اجرایی"),
         new(ViewTeamCapacity, "CommercialEdition", "مشاهده ظرفیت زیرمجموعه‌ها"),
         new(ViewTeamPerformance, "CommercialEdition", "مشاهده گزارش عملکرد زیرمجموعه‌ها"),
         new(ViewTeamAttention, "CommercialEdition", "مشاهده فهرست کارهای نیازمند توجه زیرمجموعه‌ها"),
+        new(ManagePlans, "CommercialEdition", "مدیریت پلن‌ها و سفارش‌های همه‌ی سازمان‌ها (فروشنده)"),
     ];
 }
 

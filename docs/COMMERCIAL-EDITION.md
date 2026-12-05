@@ -51,7 +51,7 @@ all permissions) see these menus. The UI hides the menu entries without the perm
 * No app / messenger notifications are sent by any of these features. Approving an extension moves the due date through the task
   itself, so the ordinary due-date notice and task history apply.
 
-## Plans and subscriptions (`Plans`, phase 1)
+## Plans and subscriptions (`Plans`, phases 1-2)
 
 Turns the commercial features into something sold: a **plan** is a bundle of limits and features, an organization's **subscription**
 says which plan it has and until when. Project `Nexus.Integrations.Plans` (own tables, schema `plans`: `Plans`, `Subscriptions`),
@@ -76,11 +76,16 @@ referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` 
   read-only POST, the membership and plans routes and signing in keep working so the organization can renew).
 * **Trial**: once per organization, 14 days. **Renewal** of the same plan continues from its end. **Moving to a smaller plan** is refused
   while the organization uses more users or space than the new plan allows.
-* **Routes** (`/api/plans`): `GET catalog` (public plans), `GET subscription` (own plan and status), `PUT subscription` (give the
-  organization a plan: `{planCode, months}` or `{trial:true}`; needs `Membership.Manage`), `GET|POST|PUT admin/plans` (the catalog;
-  needs `Membership.Manage`).
-* **Not in phase 1**: choosing and paying for a plan by the organization itself, payment, invoices, automatic renewal (phases 2-4).
-  Until then an administrator assigns plans.
+* **Orders (phase 2)**: an organization's `Membership.Manage` holder orders a public plan for 1, 3, 6 or 12 months (12 uses the yearly
+  price). The order stores subtotal, tax (`Plans:TaxPercent`, default 10) and total; one open order per organization (unique index);
+  refused up front if the organization already uses more users / space than the plan allows. The owner can cancel while it is open.
+  The seller (permission **`Plans.Manage`**, commercial host only, never given to customers) approves (conditional update, so one
+  approval wins; the plan starts like a renewal) or rejects (a reason is required). If the plan cannot be given at approval time the
+  order goes back to waiting. No real payment yet: the seller approves after being paid.
+* **Routes** (`/api/plans`): `GET catalog`, `GET subscription`, `POST subscription/trial`; orders: `GET|POST orders`,
+  `POST orders/{id}/cancel`; seller (`Plans.Manage`): `GET|POST|PUT admin/plans`, `GET admin/orders`, `POST admin/orders/{id}/approve|reject`,
+  `PUT admin/tenants/{tenantId}/subscription`. (The direct `PUT subscription` of phase 1 is gone.)
+* **Not yet**: payment gateway, invoices, automatic renewal (phases 3-4).
 
 ## Rules worth knowing
 

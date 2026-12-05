@@ -9,6 +9,7 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
 
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<PlanOrder> Orders => Set<PlanOrder>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -24,6 +25,20 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
             e.Property(x => x.MonthlyPrice).HasPrecision(18, 0);
             e.Property(x => x.YearlyPrice).HasPrecision(18, 0);
             e.HasIndex(x => x.Code).IsUnique();
+        });
+        modelBuilder.Entity<PlanOrder>(e =>
+        {
+            e.ToTable("Orders");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.PlanCode).HasMaxLength(50);
+            e.Property(x => x.PlanName).HasMaxLength(100);
+            e.Property(x => x.Reference).HasMaxLength(300);
+            e.Property(x => x.DecisionNote).HasMaxLength(500);
+            e.Property(x => x.Subtotal).HasPrecision(18, 0);
+            e.Property(x => x.Tax).HasPrecision(18, 0);
+            e.Property(x => x.Total).HasPrecision(18, 0);
+            e.Property(x => x.TaxPercent).HasPrecision(5, 2);
+            e.HasIndex(x => new { x.TenantId, x.Status });
         });
         modelBuilder.Entity<Subscription>(e =>
         {

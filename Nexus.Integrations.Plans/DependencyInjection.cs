@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddDbContext<PlansDbContext>(options => options.UseSqlServer(configuration.GetConnectionString("DefaultConnection")));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<PlanStateStore>();
+        services.AddScoped<ITenantMembershipGateway, TenantMembershipGateway>();
         services.AddScoped<IPlanService, PlanService>();
         services.Replace(ServiceDescriptor.Singleton<IEditionFeatures>(p =>
             new PlanAwareEditionFeatures(p.GetRequiredService<IConfiguration>(), p.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>())));

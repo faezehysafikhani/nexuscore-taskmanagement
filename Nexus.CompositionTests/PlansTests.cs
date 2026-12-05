@@ -5,8 +5,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Nexus.Integrations.Plans;
-using Nexus.TaskManagement.Application;
-using Nexus.TaskManagement.Application.Dtos;
 using NexusCore.Application.Editions;
 using NexusCore.SharedKernel.Interfaces;
 using NexusCore.SharedKernel.Results;
@@ -26,20 +24,19 @@ public sealed class PlansTests : IDisposable
         public override DateTimeOffset GetUtcNow() => new(Day.ToDateTime(new TimeOnly(9, 0)), TimeSpan.Zero);
     }
 
-    private sealed class Membership : IMembershipService
+    private sealed class Membership : ITenantMembershipGateway
     {
         public int Users = 3;
         public long Bytes;
-        public readonly List<SetMembershipRequest> Sets = [];
-        public Task<Result<MembershipDto>> GetAsync(CancellationToken ct) => Task.FromResult(Result.Success(new MembershipDto(
-            null, null, null, null, null, null, MembershipStatus.NoPlan, null, new MembershipUsageDto(Users, Bytes, 0), [])));
-        public Task<Result<MembershipDto>> SetAsync(SetMembershipRequest request, CancellationToken ct)
+        public readonly List<(Guid Tenant, string Plan, int? MaxUsers, int? MaxMb, DateOnly From, DateOnly? Until)> Sets = [];
+        public Task<(int ActiveUsers, long StorageBytes)> UsageAsync(Guid tenantId, CancellationToken ct) => Task.FromResult((Users, Bytes));
+        public Task SetAsync(Guid tenantId, string planName, int? maxUsers, int? maxStorageMb, DateOnly validFrom, DateOnly? validUntil, string notes, CancellationToken ct)
         {
-            Sets.Add(request);
-            return GetAsync(ct);
+            Sets.Add((tenantId, planName, maxUsers, maxStorageMb, validFrom, validUntil));
+            return Task.CompletedTask;
         }
-        public Task<Result> ClearAsync(CancellationToken ct) => Task.FromResult(Result.Success());
-        public Task<Error?> CheckStorageAsync(Guid tenantId, long addBytes, CancellationToken ct) => Task.FromResult<Error?>(null);
+        public Task<IReadOnlyDictionary<Guid, string>> NamesAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, string>>(userIds.ToDictionary(id => id, _ => "کاربر"));
     }
 
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -58,7 +55,7 @@ public sealed class PlansTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => new PlansDbContext(new DbContextOptionsBuilder<PlansDbContext>().UseSqlite(_connection).Options));
         _store = new PlanStateStore(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _clock, NullLogger<PlanStateStore>.Instance);
-        _service = new PlanService(_db, _membership, _store, _clock);
+        _service = new PlanService(_db, _membership, _store, _clock, new ConfigurationBuilder().Build());
     }
 
     public void Dispose()
@@ -168,7 +165,8 @@ public sealed class PlansTests : IDisposable
 
         var set = Assert.Single(_membership.Sets);
         Assert.Equal(100, set.MaxUsers);
-        Assert.Equal(Day.AddMonths(3).AddDays(-1).AddDays(PlanAccess.GraceDays), set.ValidUntil);
+        Assert.Equal(Tenant, set.Tenant);
+        Assert.Equal(Day.AddMonths(3).AddDays(-1).AddDays(PlanAccess.GraceDays), set.Until);
 
         // The gate sees it at once.
         var state = await _store.GetAsync(Tenant, default);
@@ -188,13 +186,13 @@ public sealed class PlansTests : IDisposable
     [Fact]
     public async Task TheTrial_IsFourteenDaysWithEverything_AndOnlyOnce()
     {
-        var trial = (await _service.AssignAsync(Tenant, new AssignPlanRequest("", Trial: true), default)).Value!;
+        var trial = (await _service.StartTrialAsync(Tenant, default)).Value!;
         Assert.Equal("Trial", trial.Status);
         Assert.Equal(Day.AddDays(13), trial.ValidUntil);
         Assert.Equal(PlanFeatures.Sellable.Count, trial.Features.Count);
 
         await _service.AssignAsync(Tenant, new AssignPlanRequest("basic", 1), default);
-        var again = await _service.AssignAsync(Tenant, new AssignPlanRequest("", Trial: true), default);
+        var again = await _service.StartTrialAsync(Tenant, default);
         Assert.True(again.IsFailure);
         Assert.False((await _service.GetSubscriptionAsync(Tenant, default)).TrialAvailable);
     }
@@ -294,5 +292,80 @@ public sealed class PlansTests : IDisposable
         Assert.True((await Send("GET", "/api/task-management/tasks")).Reached);
         Assert.True((await Send("POST", "/api/task-management/tasks/board-details")).Reached);
         Assert.True((await Send("PUT", "/api/plans/subscription")).Reached); // renewing must stay possible
+    }
+
+    // ---- orders
+
+    private static readonly Guid Buyer = Guid.NewGuid();
+    private static readonly Guid Staff = Guid.NewGuid();
+
+    private Task<Result<OrderDto>> Order(string code = "professional", int months = 3) =>
+        _service.CreateOrderAsync(Tenant, Buyer, new CreateOrderRequest(code, months), default);
+
+    [Fact]
+    public async Task AnOrder_PricesTheMonthsPlusTenPercentTax()
+    {
+        var order = (await Order("basic", 3)).Value!;
+        Assert.Equal(1_470_000m, order.Subtotal);
+        Assert.Equal(147_000m, order.Tax);
+        Assert.Equal(1_617_000m, order.Total);
+        Assert.Equal("Pending", order.Status);
+    }
+
+    [Fact]
+    public async Task AYearUsesTheYearlyPrice()
+    {
+        Assert.Equal(4_900_000m, (await Order("basic", 12)).Value!.Subtotal);
+    }
+
+    [Fact]
+    public async Task OnlyOneOpenOrderPerOrganization_AndNoOddLengthsOrHiddenPlans()
+    {
+        Assert.True((await Order()).IsSuccess);
+        Assert.True((await Order()).IsFailure);
+        await _service.CancelOrderAsync(Tenant, Buyer, (await _service.ListMyOrdersAsync(Tenant, default))[0].Id, default);
+        Assert.True((await Order(months: 5)).IsFailure);
+        Assert.True((await Order("trial")).IsFailure);
+        Assert.True((await Order()).IsSuccess);
+    }
+
+    [Fact]
+    public async Task ApprovingGivesThePlanAndTheMembership_OnlyOnce()
+    {
+        var id = (await Order("professional", 3)).Value!.Id;
+        var approved = await _service.ApproveOrderAsync(Staff, id, new DecideOrderRequest("paid"), default);
+        Assert.True(approved.IsSuccess);
+        Assert.Equal("Approved", approved.Value!.Status);
+        Assert.Equal("professional", (await _service.GetSubscriptionAsync(Tenant, default)).PlanCode);
+        Assert.Single(_membership.Sets);
+        Assert.True((await _service.ApproveOrderAsync(Staff, id, new DecideOrderRequest(null), default)).IsFailure);
+        Assert.Single(_membership.Sets);
+    }
+
+    [Fact]
+    public async Task RejectingNeedsAReason_AndLeavesThePlanAlone()
+    {
+        var id = (await Order()).Value!.Id;
+        Assert.True((await _service.RejectOrderAsync(Staff, id, new DecideOrderRequest(" "), default)).IsFailure);
+        var rejected = await _service.RejectOrderAsync(Staff, id, new DecideOrderRequest("no payment"), default);
+        Assert.Equal("Rejected", rejected.Value!.Status);
+        Assert.Empty(_membership.Sets);
+        Assert.True((await _service.CancelOrderAsync(Tenant, Buyer, id, default)).IsFailure);
+    }
+
+    [Fact]
+    public async Task AnOrderOfAnotherOrganization_CannotBeCancelled()
+    {
+        var id = (await Order()).Value!.Id;
+        Assert.True((await _service.CancelOrderAsync(Guid.NewGuid(), Buyer, id, default)).IsFailure);
+    }
+
+    [Fact]
+    public async Task ApprovingASmallerPlanThanTheUsage_PutsTheOrderBackToWaiting()
+    {
+        var id = (await Order("basic", 1)).Value!.Id;
+        _membership.Users = 40;
+        Assert.True((await _service.ApproveOrderAsync(Staff, id, new DecideOrderRequest(null), default)).IsFailure);
+        Assert.Equal("Pending", (await _service.ListMyOrdersAsync(Tenant, default))[0].Status);
     }
 }

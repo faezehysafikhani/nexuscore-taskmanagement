@@ -43,3 +43,42 @@ public sealed class Subscription
 
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
+
+public enum OrderStatus
+{
+    /// <summary>Placed by the organization, waiting for the seller (payment is checked by hand until online payment exists).</summary>
+    Pending = 0,
+
+    /// <summary>The seller approved it: the plan is active.</summary>
+    Approved = 1,
+    Rejected = 2,
+
+    /// <summary>The organization took it back before the seller decided.</summary>
+    Cancelled = 3,
+}
+
+/// <summary>An organization's order for a plan. The price is fixed when it is placed.</summary>
+public sealed class PlanOrder
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid PlanId { get; set; }
+
+    /// <summary>Kept so the order still reads right if the plan is renamed or removed.</summary>
+    public string PlanCode { get; set; } = string.Empty;
+    public string PlanName { get; set; } = string.Empty;
+    public int Months { get; set; }
+    public decimal Subtotal { get; set; }
+    public decimal TaxPercent { get; set; }
+    public decimal Tax { get; set; }
+    public decimal Total { get; set; }
+
+    /// <summary>What the organization wrote with the order (a payment reference, a phone number).</summary>
+    public string? Reference { get; set; }
+    public OrderStatus Status { get; set; }
+    public Guid RequestedByUserId { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public Guid? DecidedByUserId { get; set; }
+    public DateTimeOffset? DecidedAtUtc { get; set; }
+    public string? DecisionNote { get; set; }
+}
