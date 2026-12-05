@@ -11,7 +11,7 @@ public sealed class TaskStatusService(
     ICurrentUserContext currentUser,
     NexusCore.Application.Editions.IEditionFeatures? features = null) : ITaskStatusService
 {
-    public static TaskStatusDto ToDto(TaskStatusDefinition s) => new(s.Id, s.Name, s.Category, s.Color, s.SortOrder, s.IsActive);
+    public static TaskStatusDto ToDto(TaskStatusDefinition s) => new(s.Id, s.Name, s.Category, s.Color, s.SortOrder, s.IsActive, PendingStatus.IsPending(s));
 
     public async Task<Result<IReadOnlyList<TaskStatusDto>>> ListAsync(CancellationToken cancellationToken)
     {

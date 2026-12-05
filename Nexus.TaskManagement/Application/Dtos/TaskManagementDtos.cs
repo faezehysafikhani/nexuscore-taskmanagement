@@ -17,7 +17,7 @@ public sealed record UserGroupSummaryDto(Guid Id, string Name);
 public sealed record TagDto(Guid Id, string Name, string? Color);
 
 /// <summary>Category is the built-in status (0 Todo, 1 InProgress, 2 Paused, 3 Completed) the status counts as.</summary>
-public sealed record TaskStatusDto(Guid Id, string Name, TaskItemStatus Category, string? Color, int SortOrder, bool IsActive);
+public sealed record TaskStatusDto(Guid Id, string Name, TaskItemStatus Category, string? Color, int SortOrder, bool IsActive, bool IsPending = false);
 public sealed record CreateTaskStatusRequest(string Name, TaskItemStatus Category, string? Color = null, int SortOrder = 0);
 public sealed record UpdateTaskStatusRequest(string Name, TaskItemStatus Category, string? Color = null, int SortOrder = 0, bool IsActive = true);
 
