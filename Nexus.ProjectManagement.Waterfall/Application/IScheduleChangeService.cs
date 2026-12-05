@@ -13,6 +13,9 @@ public interface IScheduleChangeService
     Task<Result<SaveScheduleChangesResult>> SaveAsync(SaveScheduleChangesRequest request, CancellationToken cancellationToken);
 
     /// <summary>A proposal with its change set (for the approvers and for the schedule tab's pending / refused notice).</summary>
+    /// <summary>The summaries of many proposals in one call (the approval centre's rows); those in projects the user may not view are left out.</summary>
+    Task<Result<IReadOnlyList<ScheduleRevisionBriefDto>>> GetRevisionBriefsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     Task<Result<ScheduleRevisionDto>> GetRevisionAsync(Guid revisionId, CancellationToken cancellationToken);
 
     /// <summary>

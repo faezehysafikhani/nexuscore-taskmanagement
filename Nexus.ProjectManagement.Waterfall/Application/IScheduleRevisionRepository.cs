@@ -2,6 +2,8 @@ using Nexus.ProjectManagement.Waterfall.Domain;
 
 namespace Nexus.ProjectManagement.Waterfall.Application;
 
+public sealed record ScheduleRevisionBrief(Guid Id, Guid ProjectId, int AddedCount, int ChangedCount, int RemovedCount, ScheduleRevisionStatus Status);
+
 public interface IScheduleRevisionRepository
 {
     Task<ScheduleRevision?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
@@ -14,6 +16,10 @@ public interface IScheduleRevisionRepository
 
     /// <summary>True when the project has a revision with its approvers; a single indexed lookup (the lock every change path asks).</summary>
     Task<bool> HasPendingAsync(Guid projectId, CancellationToken cancellationToken);
+
+    /// <summary>The summaries (no change payload) of these revisions in one query, within the signed-in user's organization.</summary>
+    Task<IReadOnlyList<ScheduleRevisionBrief>> ListBriefsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This revision repository cannot list summaries.");
 
     Task AddAsync(ScheduleRevision revision, CancellationToken cancellationToken);
 }

@@ -29,6 +29,10 @@ public interface IWorkflowInstanceRepository
     Task<IReadOnlyList<WorkflowInstance>> ListPendingForApproverAsync(
         Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, CancellationToken cancellationToken);
 
+    /// <summary>How many of those <see cref="ListPendingForApproverAsync(Guid, Guid, IReadOnlyCollection{ActingFor}, CancellationToken)"/> would return, without loading decisions.</summary>
+    async Task<int> CountPendingForApproverAsync(Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, CancellationToken cancellationToken) =>
+        (await ListPendingForApproverAsync(tenantId, approverUserId, actingFor, cancellationToken)).Count;
+
     /// <summary>Every approval started for these subjects of one kind, newest first (the history of each subject's approvals).
     /// A repository written before this existed reports it as unsupported.</summary>
     Task<IReadOnlyList<WorkflowInstance>> ListForSubjectsAsync(Guid tenantId, string subjectType, IReadOnlyCollection<Guid> subjectIds, CancellationToken cancellationToken) =>

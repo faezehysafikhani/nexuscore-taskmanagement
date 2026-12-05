@@ -181,6 +181,20 @@ public sealed class ScheduleChangeService(
 
     // ------------------------------------------------------------------------------------------------ the proposal
 
+    public async Task<Result<IReadOnlyList<ScheduleRevisionBriefDto>>> GetRevisionBriefsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        var wanted = ids.Distinct().Take(500).ToList();
+        if (wanted.Count == 0)
+        {
+            return Result.Success<IReadOnlyList<ScheduleRevisionBriefDto>>([]);
+        }
+
+        var briefs = await revisions.ListBriefsAsync(wanted, cancellationToken);
+        var allowed = (await permissions.FilterAsync(PermissionScope.Project, briefs.Select(b => b.ProjectId).Distinct(), WaterfallPermissions.View, cancellationToken)).ToHashSet();
+        return Result.Success<IReadOnlyList<ScheduleRevisionBriefDto>>(
+            briefs.Where(b => allowed.Contains(b.ProjectId)).Select(b => new ScheduleRevisionBriefDto(b.Id, b.ProjectId, b.AddedCount, b.ChangedCount, b.RemovedCount)).ToList());
+    }
+
     public async Task<Result<ScheduleRevisionDto>> GetRevisionAsync(Guid revisionId, CancellationToken cancellationToken)
     {
         var revision = await revisions.GetByIdAsync(revisionId, cancellationToken);

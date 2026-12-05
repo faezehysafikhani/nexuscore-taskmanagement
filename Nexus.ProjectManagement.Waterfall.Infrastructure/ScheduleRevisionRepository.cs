@@ -13,6 +13,15 @@ public sealed class ScheduleRevisionRepository(WaterfallDbContext dbContext, Nex
         return dbContext.ScheduleRevisions.SingleOrDefaultAsync(revision => revision.Id == id && (tenant == null || revision.TenantId == tenant), cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ScheduleRevisionBrief>> ListBriefsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        var tenant = currentUser?.TenantId;
+        return await dbContext.ScheduleRevisions.AsNoTracking()
+            .Where(revision => ids.Contains(revision.Id) && (tenant == null || revision.TenantId == tenant))
+            .Select(revision => new ScheduleRevisionBrief(revision.Id, revision.ProjectId, revision.AddedCount, revision.ChangedCount, revision.RemovedCount, revision.Status))
+            .ToListAsync(cancellationToken);
+    }
+
     public Task<ScheduleRevision?> GetPendingAsync(Guid projectId, CancellationToken cancellationToken) =>
         dbContext.ScheduleRevisions.FirstOrDefaultAsync(
             revision => revision.ProjectId == projectId && revision.Status == ScheduleRevisionStatus.Pending, cancellationToken);

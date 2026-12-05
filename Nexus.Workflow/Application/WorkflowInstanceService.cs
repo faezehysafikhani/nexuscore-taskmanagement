@@ -50,11 +50,9 @@ public sealed class WorkflowInstanceService(
         var delegations = delegationRepository is null
             ? []
             : await delegationRepository.ListActiveForDelegateAsync(tenantId, approverUserId, Today, cancellationToken);
-        var instances = delegations.Count == 0
-            ? await repository.ListPendingForApproverAsync(tenantId, approverUserId, cancellationToken)
-            : await repository.ListPendingForApproverAsync(
-                tenantId, approverUserId, delegations.Select(d => new ActingFor(d.DelegatorUserId, d.SubjectType)).ToList(), cancellationToken);
-        return Result.Success(new ApprovalCountDto(instances.Count));
+        var count = await repository.CountPendingForApproverAsync(
+            tenantId, approverUserId, delegations.Select(d => new ActingFor(d.DelegatorUserId, d.SubjectType)).ToList(), cancellationToken);
+        return Result.Success(new ApprovalCountDto(count));
     }
 
     public async Task<Result<WorkflowInstanceDto>> GetAsync(Guid id, CancellationToken cancellationToken)

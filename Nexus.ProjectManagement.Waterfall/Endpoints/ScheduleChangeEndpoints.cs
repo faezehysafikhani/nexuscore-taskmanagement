@@ -41,6 +41,11 @@ public static class ScheduleChangeEndpoints
             })
             .RequireAuthorization(WaterfallPermissions.Edit);
 
+        // Many proposals' summaries in one call (the approval centre names each by its project and counts).
+        group.MapPost("/revisions/summaries", async (ScheduleRevisionBriefsRequest request, IScheduleChangeService service, CancellationToken cancellationToken) =>
+                (await service.GetRevisionBriefsAsync(request.Ids ?? [], cancellationToken)).ToApiResult())
+            .RequireAuthorization(WaterfallPermissions.View);
+
         group.MapGet("/revisions/{id:guid}", async (Guid id, IScheduleChangeService service, CancellationToken cancellationToken) =>
                 (await service.GetRevisionAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(WaterfallPermissions.View);

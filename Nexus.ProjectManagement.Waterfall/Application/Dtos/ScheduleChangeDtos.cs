@@ -43,6 +43,10 @@ public sealed record ScheduleRevisionDto(
     int AddedCount, int ChangedCount, int RemovedCount, string? DecisionComment, DateTimeOffset? DecidedAtUtc,
     string BaseVersion, JsonElement Changes);
 
+public sealed record ScheduleRevisionBriefDto(Guid Id, Guid ProjectId, int AddedCount, int ChangedCount, int RemovedCount);
+
+public sealed record ScheduleRevisionBriefsRequest(IReadOnlyList<Guid> Ids);
+
 /// <summary>The summary of a pending or refused proposal inside the plan (the change set is read separately).</summary>
 public sealed record ScheduleRevisionSummaryDto(
     Guid Id, Guid? SubmittedByUserId, DateTimeOffset CreatedAtUtc, ScheduleRevisionStatus Status,

@@ -27,7 +27,7 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         "GET /msproject/export", "POST /msproject/import",
         "GET /s-curve", "GET /progress-snapshots", "POST /progress-snapshots", "DELETE /progress-snapshots/{id:guid}",
         "GET /baselines", "GET /baselines/{id:guid}", "GET /baselines/{id:guid}/variance", "POST /baselines", "DELETE /baselines/{id:guid}",
-        "GET /schedule", "GET /schedule/plan", "POST /schedule/plans", "POST /schedule/apply", "POST /schedule/changes", "GET /schedule/revisions/{id:guid}",
+        "GET /schedule", "GET /schedule/plan", "POST /schedule/plans", "POST /schedule/apply", "POST /schedule/changes", "GET /schedule/revisions/{id:guid}", "POST /schedule/revisions/summaries",
         "GET /settings", "POST /settings/for-projects", "PUT /settings",
     ];
 
@@ -68,6 +68,7 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/schedule/plan?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Post, _ => $"{Base}/schedule/plans", i => new { projectIds = new[] { i.Project } }, ListsAcrossProjects: true),
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/schedule/revisions/{i.Revision}", _ => null),
+        new(WaterfallPermissions.View, HttpMethod.Post, _ => $"{Base}/schedule/revisions/summaries", i => new { ids = new[] { i.Revision } }, ListsAcrossProjects: true),
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/settings?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Post, _ => $"{Base}/settings/for-projects", i => new { projectIds = new[] { i.Project } }, ListsAcrossProjects: true),
 

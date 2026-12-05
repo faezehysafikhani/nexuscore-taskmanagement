@@ -30,11 +30,20 @@ public sealed class WorkflowInstanceRepository(WorkflowDbContext dbContext, Nexu
     public Task<IReadOnlyList<WorkflowInstance>> ListPendingForApproverAsync(Guid tenantId, Guid approverUserId, CancellationToken cancellationToken) =>
         ListPendingForApproverAsync(tenantId, approverUserId, [], cancellationToken);
 
-    public async Task<IReadOnlyList<WorkflowInstance>> ListPendingForApproverAsync(
-        Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<WorkflowInstance>> ListPendingForApproverAsync(
+        Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, CancellationToken cancellationToken) =>
+        PendingForApproverAsync(tenantId, approverUserId, actingFor, forCount: false, cancellationToken);
+
+    /// <summary>The menu number: the same rule as the list, without loading the decisions or tracking the rows.</summary>
+    public async Task<int> CountPendingForApproverAsync(
+        Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, CancellationToken cancellationToken) =>
+        (await PendingForApproverAsync(tenantId, approverUserId, actingFor, forCount: true, cancellationToken)).Count;
+
+    private async Task<IReadOnlyList<WorkflowInstance>> PendingForApproverAsync(
+        Guid tenantId, Guid approverUserId, IReadOnlyCollection<ActingFor> actingFor, bool forCount, CancellationToken cancellationToken)
     {
-        var pending = await dbContext.WorkflowInstances
-            .Include(i => i.Decisions)
+        var query = forCount ? dbContext.WorkflowInstances.AsNoTracking() : dbContext.WorkflowInstances.Include(i => i.Decisions);
+        var pending = await query
             .Where(i => i.TenantId == tenantId && i.Status == WorkflowInstanceStatus.InProgress)
             .ToListAsync(cancellationToken);
 
@@ -43,11 +52,14 @@ public sealed class WorkflowInstanceRepository(WorkflowDbContext dbContext, Nexu
             return pending;
         }
 
-        var definitionIds = pending.Select(i => i.WorkflowDefinitionId).Distinct().ToList();
-        var definitions = await dbContext.WorkflowDefinitions
-            .Include(d => d.Steps)
-            .Where(d => definitionIds.Contains(d.Id))
-            .ToDictionaryAsync(d => d.Id, cancellationToken);
+        // Only approvals older than the step snapshot need their definition.
+        var definitionIds = pending.Where(i => i.GetSteps() is null).Select(i => i.WorkflowDefinitionId).Distinct().ToList();
+        var definitions = definitionIds.Count == 0
+            ? new Dictionary<Guid, WorkflowDefinition>()
+            : await dbContext.WorkflowDefinitions.AsNoTracking()
+                .Include(d => d.Steps)
+                .Where(d => definitionIds.Contains(d.Id))
+                .ToDictionaryAsync(d => d.Id, cancellationToken);
 
         // Filtered in memory: pending-approval volume per tenant is small, and this avoids a
         // fragile multi-table LINQ-to-SQL join over a computed "current step" concept.
