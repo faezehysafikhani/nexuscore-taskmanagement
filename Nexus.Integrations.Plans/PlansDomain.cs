@@ -127,3 +127,20 @@ public sealed class PlanInvoice
     public string PaidBy { get; set; } = string.Empty;
     public DateTimeOffset IssuedAtUtc { get; set; }
 }
+
+/// <summary>A request to buy or try a plan, sent from the plans page before signing in. The seller reads it and creates the organization.</summary>
+public sealed class PlanLead
+{
+    public Guid Id { get; set; }
+    public string Organization { get; set; } = string.Empty;
+    public string ContactName { get; set; } = string.Empty;
+    public string Phone { get; set; } = string.Empty;
+    public string? Email { get; set; }
+    public string? PlanCode { get; set; }
+    public bool WantsTrial { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+
+    /// <summary>The seller has dealt with it.</summary>
+    public bool Handled { get; set; }
+}

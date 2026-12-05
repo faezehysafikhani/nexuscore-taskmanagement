@@ -481,4 +481,32 @@ public sealed class PlansTests : IDisposable
         Assert.Equal(0m, (await _service.QuoteAsync(other, "professional", 1, default)).Value!.Credit);
         Assert.Equal(0m, (await _service.QuoteAsync(Guid.NewGuid(), "professional", 1, default)).Value!.Credit);
     }
+
+    // ---- requests from the public plans page
+
+    private static CreateLeadRequest Lead(string org = "شرکت نمونه", string phone = "09121234567", string? plan = "basic") =>
+        new(org, "علی رضایی", phone, null, plan, false, null);
+
+    [Fact]
+    public async Task AVisitorRequest_IsStored_AndTheSellerCanMarkItHandled()
+    {
+        Assert.True((await _service.CreateLeadAsync(Lead(), default)).IsSuccess);
+        var lead = Assert.Single(await _service.ListLeadsAsync(default));
+        Assert.Equal(("شرکت نمونه", "basic", false), (lead.Organization, lead.PlanCode, lead.Handled));
+        Assert.True((await _service.SetLeadHandledAsync(lead.Id, true, default)).IsSuccess);
+        Assert.True(Assert.Single(await _service.ListLeadsAsync(default)).Handled);
+        Assert.True((await _service.SetLeadHandledAsync(Guid.NewGuid(), true, default)).IsFailure);
+    }
+
+    [Theory]
+    [InlineData("", "09121234567", "basic")]
+    [InlineData("شرکت", "123", "basic")]
+    [InlineData("شرکت", "abc09121234567", "basic")]
+    [InlineData("شرکت", "09121234567", "trial")]
+    [InlineData("شرکت", "09121234567", "nope")]
+    public async Task ABadRequest_IsRefused(string org, string phone, string plan)
+    {
+        Assert.True((await _service.CreateLeadAsync(Lead(org, phone, plan), default)).IsFailure);
+        Assert.Empty(await _service.ListLeadsAsync(default));
+    }
 }

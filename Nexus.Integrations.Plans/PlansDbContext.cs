@@ -12,6 +12,7 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
     public DbSet<PlanOrder> Orders => Set<PlanOrder>();
     public DbSet<PlanPayment> Payments => Set<PlanPayment>();
     public DbSet<PlanInvoice> Invoices => Set<PlanInvoice>();
+    public DbSet<PlanLead> Leads => Set<PlanLead>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -66,6 +67,18 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
             e.HasIndex(x => x.OrderId).IsUnique();
             e.HasIndex(x => x.Number).IsUnique();
             e.HasIndex(x => x.TenantId);
+        });
+        modelBuilder.Entity<PlanLead>(e =>
+        {
+            e.ToTable("Leads");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Organization).HasMaxLength(150);
+            e.Property(x => x.ContactName).HasMaxLength(100);
+            e.Property(x => x.Phone).HasMaxLength(30);
+            e.Property(x => x.Email).HasMaxLength(150);
+            e.Property(x => x.PlanCode).HasMaxLength(50);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => x.Handled);
         });
         modelBuilder.Entity<Subscription>(e =>
         {

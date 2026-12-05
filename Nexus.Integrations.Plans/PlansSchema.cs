@@ -104,6 +104,22 @@ public static class PlansSchema
             CREATE UNIQUE INDEX [UX_Invoices_Number] ON [plans].[Invoices] ([Number]);
             CREATE INDEX [IX_Invoices_TenantId] ON [plans].[Invoices] ([TenantId]);
         END
+        IF OBJECT_ID(N'[plans].[Leads]') IS NULL
+        BEGIN
+            CREATE TABLE [plans].[Leads] (
+                [Id] uniqueidentifier NOT NULL,
+                [Organization] nvarchar(150) NOT NULL,
+                [ContactName] nvarchar(100) NOT NULL,
+                [Phone] nvarchar(30) NOT NULL,
+                [Email] nvarchar(150) NULL,
+                [PlanCode] nvarchar(50) NULL,
+                [WantsTrial] bit NOT NULL,
+                [Note] nvarchar(500) NULL,
+                [CreatedAtUtc] datetimeoffset NOT NULL,
+                [Handled] bit NOT NULL,
+                CONSTRAINT [PK_Leads] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_Leads_Handled] ON [plans].[Leads] ([Handled]);
+        END
         -- Phase 4: the credit of a plan change (additive, for tables made before it).
         IF COL_LENGTH(N'plans.Orders', N'Credit') IS NULL ALTER TABLE [plans].[Orders] ADD [Credit] decimal(18,0) NOT NULL CONSTRAINT [DF_Orders_Credit] DEFAULT 0;
         IF COL_LENGTH(N'plans.Invoices', N'Credit') IS NULL ALTER TABLE [plans].[Invoices] ADD [Credit] decimal(18,0) NOT NULL CONSTRAINT [DF_Invoices_Credit] DEFAULT 0;

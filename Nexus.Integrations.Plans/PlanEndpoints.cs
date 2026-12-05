@@ -28,6 +28,9 @@ public static class PlanEndpoints
         app.MapGet("/api/plans/public", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.PublicAsync(ct)))
             .WithTags("Plans").AllowAnonymous().RequireRateLimiting(NexusRateLimitPolicies.Auth);
 
+        app.MapPost("/api/plans/public/leads", async (CreateLeadRequest body, IPlanService s, CancellationToken ct) => (await s.CreateLeadAsync(body, ct)).ToApiResult())
+            .WithTags("Plans").AllowAnonymous().RequireRateLimiting(NexusRateLimitPolicies.Auth);
+
         var group = app.MapGroup("/api/plans").WithTags("Plans").RequireAuthorization()
             .RequireRateLimiting(NexusRateLimitPolicies.AuthenticatedApi);
 
@@ -65,6 +68,8 @@ public static class PlanEndpoints
         seller.MapPost("plans", async (SavePlanRequest body, IPlanService s, CancellationToken ct) => (await s.SaveAsync(null, body, ct)).ToApiResult());
         seller.MapPut("plans/{id:guid}", async (Guid id, SavePlanRequest body, IPlanService s, CancellationToken ct) => (await s.SaveAsync(id, body, ct)).ToApiResult());
         seller.MapGet("orders", async (OrderStatus? status, IPlanService s, CancellationToken ct) => Results.Ok(await s.ListAllOrdersAsync(status, ct)));
+        seller.MapGet("leads", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.ListLeadsAsync(ct)));
+        seller.MapPost("leads/{id:guid}/handled", async (Guid id, IPlanService s, CancellationToken ct) => (await s.SetLeadHandledAsync(id, true, ct)).ToApiResult());
         seller.MapGet("invoices", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.ListInvoicesAsync(null, ct)));
         seller.MapPost("orders/{id:guid}/approve", async (Guid id, DecideOrderRequest body, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
             user.UserId is { } me ? (await s.ApproveOrderAsync(me, id, body, ct)).ToApiResult() : Results.Unauthorized());

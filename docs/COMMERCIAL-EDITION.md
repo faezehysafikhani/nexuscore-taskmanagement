@@ -102,6 +102,10 @@ referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` 
   anonymous, rate limited; shows the public plans, the tax and the text of `Plans:Contact`; the button is hidden where the host sells no
   plans). Inside, «اشتراک و پلن» is its own menu entry (people with `Membership.View`; our seller with `Plans.Manage` also gets the
   orders and invoices of every organization), no longer a tab of the security settings.
+* **Requests from the plans page**: its buttons («درخواست خرید این پلن», «درخواست دوره‌ی آزمایشی») open a form (organization, contact,
+  phone, optional e-mail / plan / note) that `POST /api/plans/public/leads` stores (anonymous, rate limited, validated, at most 500
+  unhandled at once; table `Leads`). Our seller reads them in «اشتراک و پلن» (`GET admin/leads`, `POST admin/leads/{id}/handled`), creates
+  the organization and gives it a plan or the trial. «اشتراک و پلن» sits in the sidebar under «حساب».
 * **Not yet**: a real gateway, automatic (recurring) renewal.
 
 ## Rules worth knowing

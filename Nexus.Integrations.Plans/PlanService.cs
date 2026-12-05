@@ -36,6 +36,11 @@ public sealed record QuoteDto(string PlanCode, string PlanName, int Months, deci
 /// <summary>What the sign-in page shows without signing in: the public plans, the tax and how to reach the seller.</summary>
 public sealed record PublicPlansDto(IReadOnlyList<PlanDto> Plans, decimal TaxPercent, string? Contact);
 
+/// <summary>What a visitor sends from the plans page.</summary>
+public sealed record CreateLeadRequest(string Organization, string ContactName, string Phone, string? Email, string? PlanCode, bool WantsTrial, string? Note);
+
+public sealed record LeadDto(Guid Id, string Organization, string ContactName, string Phone, string? Email, string? PlanCode, bool WantsTrial, string? Note, DateTimeOffset CreatedAtUtc, bool Handled);
+
 public sealed record PaymentDto(Guid Id, Guid OrderId, decimal Amount, string Gateway, string Status);
 
 /// <summary>Whether the sandbox gateway is on, and the result a test payment is given.</summary>
@@ -48,6 +53,11 @@ public sealed record InvoiceDto(
 public interface IPlanService
 {
     bool SandboxEnabled { get; }
+
+    /// <summary>A visitor asks to buy or try a plan (no sign-in). Validated, and capped so nobody can fill the table.</summary>
+    Task<Result> CreateLeadAsync(CreateLeadRequest request, CancellationToken ct);
+    Task<IReadOnlyList<LeadDto>> ListLeadsAsync(CancellationToken ct);
+    Task<Result> SetLeadHandledAsync(Guid id, bool handled, CancellationToken ct);
 
     /// <summary>The page before signing in: public plans, tax and the seller's contact text (<c>Plans:Contact</c>).</summary>
     Task<PublicPlansDto> PublicAsync(CancellationToken ct);
@@ -435,6 +445,59 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
 
     public async Task<PublicPlansDto> PublicAsync(CancellationToken ct) =>
         new(await ListAsync(false, ct), TaxPercent, string.IsNullOrWhiteSpace(configuration["Plans:Contact"]) ? null : configuration["Plans:Contact"]!.Trim());
+
+    public const int MaxOpenLeads = 500;
+
+    public async Task<Result> CreateLeadAsync(CreateLeadRequest request, CancellationToken ct)
+    {
+        static string Clean(string? v, int max) => (v ?? string.Empty).Trim() is var t && t.Length > max ? t[..max] : (v ?? string.Empty).Trim();
+        var organization = Clean(request.Organization, 150);
+        var contact = Clean(request.ContactName, 100);
+        var phone = Clean(request.Phone, 30);
+        var email = Clean(request.Email, 150);
+        var digits = phone.Count(char.IsDigit);
+        if (organization.Length < 2 || contact.Length < 2 || digits < 7 || phone.Any(c => !(char.IsDigit(c) || c is '+' or '-' or ' ' or '(' or ')')))
+        {
+            return Result.Failure(Error.Validation("Organization name, contact name and a phone number are required."));
+        }
+
+        if (email.Length > 0 && !(email.Contains('@') && email.Contains('.')))
+        {
+            return Result.Failure(Error.Validation("The e-mail address is not valid."));
+        }
+
+        var code = Clean(request.PlanCode, 50).ToLowerInvariant();
+        if (code.Length > 0 && !await db.Plans.AnyAsync(p => p.Code == code && p.IsPublic && p.IsActive, ct))
+        {
+            return Result.Failure(Error.Validation("Plan not found."));
+        }
+
+        if (await db.Leads.CountAsync(l => !l.Handled, ct) >= MaxOpenLeads)
+        {
+            return Result.Failure(Error.Conflict("Too many requests are waiting; try again later."));
+        }
+
+        db.Leads.Add(new PlanLead
+        {
+            Id = Guid.NewGuid(), Organization = organization, ContactName = contact, Phone = phone, Email = email.Length == 0 ? null : email,
+            PlanCode = code.Length == 0 ? null : code, WantsTrial = request.WantsTrial,
+            Note = string.IsNullOrWhiteSpace(request.Note) ? null : Clean(request.Note, 500), CreatedAtUtc = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<IReadOnlyList<LeadDto>> ListLeadsAsync(CancellationToken ct)
+    {
+        var rows = await db.Leads.AsNoTracking().ToListAsync(ct);
+        return rows.OrderBy(l => l.Handled).ThenByDescending(l => l.CreatedAtUtc).Take(200)
+            .Select(l => new LeadDto(l.Id, l.Organization, l.ContactName, l.Phone, l.Email, l.PlanCode, l.WantsTrial, l.Note, l.CreatedAtUtc, l.Handled)).ToList();
+    }
+
+    public async Task<Result> SetLeadHandledAsync(Guid id, bool handled, CancellationToken ct) =>
+        await db.Leads.Where(l => l.Id == id).ExecuteUpdateAsync(s => s.SetProperty(l => l.Handled, handled), ct) == 0
+            ? Result.Failure(Error.NotFound("Request not found."))
+            : Result.Success();
 
     public bool SandboxEnabled => string.Equals(configuration["Plans:Gateway"], "Sandbox", StringComparison.OrdinalIgnoreCase);
 
