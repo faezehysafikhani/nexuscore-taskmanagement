@@ -67,6 +67,43 @@ public static class PlansSchema
             -- One open order per organization, whatever the code does.
             CREATE UNIQUE INDEX [UX_Orders_OnePendingPerTenant] ON [plans].[Orders] ([TenantId]) WHERE [Status] = 0;
         END
+        IF OBJECT_ID(N'[plans].[Payments]') IS NULL
+        BEGIN
+            CREATE TABLE [plans].[Payments] (
+                [Id] uniqueidentifier NOT NULL,
+                [OrderId] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [Amount] decimal(18,0) NOT NULL,
+                [Gateway] nvarchar(30) NOT NULL,
+                [Status] int NOT NULL,
+                [StartedByUserId] uniqueidentifier NOT NULL,
+                [CreatedAtUtc] datetimeoffset NOT NULL,
+                [CompletedAtUtc] datetimeoffset NULL,
+                CONSTRAINT [PK_Payments] PRIMARY KEY ([Id]));
+            CREATE INDEX [IX_Payments_OrderId] ON [plans].[Payments] ([OrderId]);
+        END
+        IF OBJECT_ID(N'[plans].[Invoices]') IS NULL
+        BEGIN
+            CREATE TABLE [plans].[Invoices] (
+                [Id] uniqueidentifier NOT NULL,
+                [Number] nvarchar(30) NOT NULL,
+                [OrderId] uniqueidentifier NOT NULL,
+                [TenantId] uniqueidentifier NOT NULL,
+                [PlanName] nvarchar(100) NOT NULL,
+                [Months] int NOT NULL,
+                [PeriodStart] date NOT NULL,
+                [PeriodEnd] date NOT NULL,
+                [Subtotal] decimal(18,0) NOT NULL,
+                [TaxPercent] decimal(5,2) NOT NULL,
+                [Tax] decimal(18,0) NOT NULL,
+                [Total] decimal(18,0) NOT NULL,
+                [PaidBy] nvarchar(20) NOT NULL,
+                [IssuedAtUtc] datetimeoffset NOT NULL,
+                CONSTRAINT [PK_Invoices] PRIMARY KEY ([Id]));
+            CREATE UNIQUE INDEX [UX_Invoices_OrderId] ON [plans].[Invoices] ([OrderId]);
+            CREATE UNIQUE INDEX [UX_Invoices_Number] ON [plans].[Invoices] ([Number]);
+            CREATE INDEX [IX_Invoices_TenantId] ON [plans].[Invoices] ([TenantId]);
+        END
         """;
 
     public const string TrialCode = "trial";

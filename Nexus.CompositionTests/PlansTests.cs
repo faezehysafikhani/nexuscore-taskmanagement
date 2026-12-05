@@ -368,4 +368,78 @@ public sealed class PlansTests : IDisposable
         Assert.True((await _service.ApproveOrderAsync(Staff, id, new DecideOrderRequest(null), default)).IsFailure);
         Assert.Equal("Pending", (await _service.ListMyOrdersAsync(Tenant, default))[0].Status);
     }
+
+    // ---- sandbox payment and invoices
+
+    private PlanService Sandbox() => new(_db, _membership, _store, _clock,
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Plans:Gateway"] = "Sandbox" }).Build());
+
+    [Fact]
+    public async Task WithoutTheSandbox_OnlinePaymentIsRefused()
+    {
+        var id = (await Order()).Value!.Id;
+        Assert.True((await _service.StartPaymentAsync(Tenant, Buyer, id, default)).IsFailure);
+    }
+
+    [Fact]
+    public async Task ASuccessfulSandboxPayment_ApprovesTheOrder_ActivatesThePlan_AndIssuesOneInvoice()
+    {
+        var svc = Sandbox();
+        var id = (await svc.CreateOrderAsync(Tenant, Buyer, new CreateOrderRequest("basic", 3), default)).Value!.Id;
+        var payment = (await svc.StartPaymentAsync(Tenant, Buyer, id, default)).Value!;
+        Assert.Equal(1_617_000m, payment.Amount);
+
+        var done = await svc.CompleteSandboxPaymentAsync(Tenant, payment.Id, true, default);
+        Assert.Equal("Approved", done.Value!.Status);
+        Assert.Equal("basic", (await svc.GetSubscriptionAsync(Tenant, default)).PlanCode);
+
+        var invoice = Assert.Single(await svc.ListInvoicesAsync(Tenant, default));
+        Assert.Equal("INV-2026-00001", invoice.Number);
+        Assert.Equal((1_470_000m, 147_000m, 1_617_000m, "online"), (invoice.Subtotal, invoice.Tax, invoice.Total, invoice.PaidBy));
+        Assert.Equal(Day.AddMonths(3).AddDays(-1), invoice.PeriodEnd);
+
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Tenant, payment.Id, true, default)).IsFailure);
+        Assert.Single(await svc.ListInvoicesAsync(Tenant, default));
+    }
+
+    [Fact]
+    public async Task AFailedSandboxPayment_LeavesTheOrderOpen_AndALaterOneCanSucceed()
+    {
+        var svc = Sandbox();
+        var id = (await svc.CreateOrderAsync(Tenant, Buyer, new CreateOrderRequest("basic", 1), default)).Value!.Id;
+        var first = (await svc.StartPaymentAsync(Tenant, Buyer, id, default)).Value!;
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Tenant, first.Id, false, default)).IsFailure);
+        Assert.Equal("Pending", (await svc.ListMyOrdersAsync(Tenant, default))[0].Status);
+        Assert.Empty(await svc.ListInvoicesAsync(Tenant, default));
+
+        var second = (await svc.StartPaymentAsync(Tenant, Buyer, id, default)).Value!;
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Tenant, second.Id, true, default)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task APaymentOfAnotherOrganization_IsNotFound_AndTwoPaymentsCannotBothApprove()
+    {
+        var svc = Sandbox();
+        var id = (await svc.CreateOrderAsync(Tenant, Buyer, new CreateOrderRequest("basic", 1), default)).Value!.Id;
+        var a = (await svc.StartPaymentAsync(Tenant, Buyer, id, default)).Value!;
+        var b = (await svc.StartPaymentAsync(Tenant, Buyer, id, default)).Value!;
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Guid.NewGuid(), a.Id, true, default)).IsFailure);
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Tenant, a.Id, true, default)).IsSuccess);
+        Assert.True((await svc.CompleteSandboxPaymentAsync(Tenant, b.Id, true, default)).IsFailure);
+        Assert.Single(_membership.Sets);
+        Assert.Single(await svc.ListInvoicesAsync(Tenant, default));
+    }
+
+    [Fact]
+    public async Task ASellerApproval_IssuesAManualInvoice_AndNumbersContinue()
+    {
+        var first = (await Order("basic", 1)).Value!.Id;
+        await _service.ApproveOrderAsync(Staff, first, new DecideOrderRequest(null), default);
+        var second = (await Order("basic", 1)).Value!.Id;
+        await _service.ApproveOrderAsync(Staff, second, new DecideOrderRequest(null), default);
+        var invoices = await _service.ListInvoicesAsync(Tenant, default);
+        Assert.Equal(["INV-2026-00002", "INV-2026-00001"], invoices.Select(i => i.Number).Order(StringComparer.Ordinal).Reverse().ToArray());
+        Assert.All(invoices, i => Assert.Equal("manual", i.PaidBy));
+        Assert.Empty(await _service.ListInvoicesAsync(Guid.NewGuid(), default));
+    }
 }

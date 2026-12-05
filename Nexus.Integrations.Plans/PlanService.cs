@@ -30,8 +30,27 @@ public sealed record OrderDto(
     Guid Id, Guid TenantId, string PlanCode, string PlanName, int Months, decimal Subtotal, decimal TaxPercent, decimal Tax, decimal Total,
     string? Reference, string Status, Guid RequestedByUserId, string? RequestedByName, DateTimeOffset CreatedAtUtc, DateTimeOffset? DecidedAtUtc, string? DecisionNote);
 
+public sealed record PaymentDto(Guid Id, Guid OrderId, decimal Amount, string Gateway, string Status);
+
+/// <summary>Whether the sandbox gateway is on, and the result a test payment is given.</summary>
+public sealed record SandboxResultRequest(bool Success);
+
+public sealed record InvoiceDto(
+    Guid Id, string Number, Guid OrderId, Guid TenantId, string PlanName, int Months, DateOnly PeriodStart, DateOnly PeriodEnd,
+    decimal Subtotal, decimal TaxPercent, decimal Tax, decimal Total, string PaidBy, DateTimeOffset IssuedAtUtc);
+
 public interface IPlanService
 {
+    bool SandboxEnabled { get; }
+
+    /// <summary>Starts paying an open order of the organization through the (sandbox) gateway.</summary>
+    Task<Result<PaymentDto>> StartPaymentAsync(Guid tenantId, Guid userId, Guid orderId, CancellationToken ct);
+
+    /// <summary>Finishes a sandbox payment: success approves the order, activates the plan and issues the invoice.</summary>
+    Task<Result<OrderDto>> CompleteSandboxPaymentAsync(Guid tenantId, Guid paymentId, bool success, CancellationToken ct);
+
+    Task<IReadOnlyList<InvoiceDto>> ListInvoicesAsync(Guid? tenantId, CancellationToken ct);
+
     Task<IReadOnlyList<PlanDto>> ListAsync(bool includeHidden, CancellationToken ct);
     Task<Result<PlanDto>> SaveAsync(Guid? id, SavePlanRequest request, CancellationToken ct);
     Task<SubscriptionDto> GetSubscriptionAsync(Guid tenantId, CancellationToken ct);
@@ -319,11 +338,20 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
             return Result.Failure<OrderDto>(Error.Conflict("The plan of this order no longer exists."));
         }
 
-        // Taking the order is one conditional update, so two approvals at once cannot both give the plan.
-        var now = clock.GetUtcNow();
         var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        return await TakeAndActivateAsync(order, plan, staffUserId, note, "manual", ct);
+    }
+
+    /// <summary>
+    /// Taking the order is one conditional update, so two approvals (or an approval and a payment) at once cannot both give the plan.
+    /// Then the plan starts and the invoice is issued; if the plan cannot be given the order goes back to waiting.
+    /// </summary>
+    private async Task<Result<OrderDto>> TakeAndActivateAsync(PlanOrder order, Plan plan, Guid? decidedBy, string? note, string paidBy, CancellationToken ct)
+    {
+        var id = order.Id;
+        var now = clock.GetUtcNow();
         var taken = await db.Orders.Where(o => o.Id == id && o.Status == OrderStatus.Pending)
-            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Approved).SetProperty(o => o.DecidedByUserId, staffUserId)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Approved).SetProperty(o => o.DecidedByUserId, decidedBy)
                 .SetProperty(o => o.DecidedAtUtc, now).SetProperty(o => o.DecisionNote, note), ct);
         if (taken == 0)
         {
@@ -334,14 +362,130 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
         var activated = await ActivateAsync(order.TenantId, plan, order.Months, trial: false, ct);
         if (activated.IsFailure)
         {
-            // The plan could not be given (the organization uses more than it allows now): the order goes back to waiting.
             await db.Orders.Where(o => o.Id == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Pending).SetProperty(o => o.DecidedByUserId, (Guid?)null)
                     .SetProperty(o => o.DecidedAtUtc, (DateTimeOffset?)null).SetProperty(o => o.DecisionNote, (string?)null), ct);
             return Result.Failure<OrderDto>(activated.Error);
         }
 
+        await IssueInvoiceAsync(order, activated.Value!.ValidUntil, paidBy, ct);
         return Result.Success(await ToDtoAsync(await db.Orders.AsNoTracking().FirstAsync(o => o.Id == id, ct), ct));
+    }
+
+    // ---- payment (sandbox) and invoices
+
+    public bool SandboxEnabled => string.Equals(configuration["Plans:Gateway"], "Sandbox", StringComparison.OrdinalIgnoreCase);
+
+    public async Task<Result<PaymentDto>> StartPaymentAsync(Guid tenantId, Guid userId, Guid orderId, CancellationToken ct)
+    {
+        if (!SandboxEnabled)
+        {
+            return Result.Failure<PaymentDto>(Error.Conflict("Online payment is not set up; the seller approves the order after payment."));
+        }
+
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId && o.TenantId == tenantId, ct);
+        if (order is null)
+        {
+            return Result.Failure<PaymentDto>(Error.NotFound("Order not found."));
+        }
+
+        if (order.Status != OrderStatus.Pending)
+        {
+            return Result.Failure<PaymentDto>(Error.Conflict("The order has been decided already."));
+        }
+
+        var payment = new PlanPayment
+        {
+            Id = Guid.NewGuid(), OrderId = order.Id, TenantId = tenantId, Amount = order.Total, Gateway = "sandbox",
+            Status = PaymentStatus.Started, StartedByUserId = userId, CreatedAtUtc = clock.GetUtcNow(),
+        };
+        db.Payments.Add(payment);
+        await db.SaveChangesAsync(ct);
+        return Result.Success(new PaymentDto(payment.Id, payment.OrderId, payment.Amount, payment.Gateway, payment.Status.ToString()));
+    }
+
+    public async Task<Result<OrderDto>> CompleteSandboxPaymentAsync(Guid tenantId, Guid paymentId, bool success, CancellationToken ct)
+    {
+        if (!SandboxEnabled)
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("Online payment is not set up."));
+        }
+
+        var payment = await db.Payments.AsNoTracking().FirstOrDefaultAsync(p => p.Id == paymentId && p.TenantId == tenantId, ct);
+        if (payment is null)
+        {
+            return Result.Failure<OrderDto>(Error.NotFound("Payment not found."));
+        }
+
+        // A payment is finished once.
+        var now = clock.GetUtcNow();
+        var finished = await db.Payments.Where(p => p.Id == paymentId && p.Status == PaymentStatus.Started)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, success ? PaymentStatus.Succeeded : PaymentStatus.Failed).SetProperty(p => p.CompletedAtUtc, now), ct);
+        if (finished == 0)
+        {
+            return Result.Failure<OrderDto>(Error.Conflict("This payment is finished already."));
+        }
+
+        var order = await db.Orders.AsNoTracking().FirstAsync(o => o.Id == payment.OrderId, ct);
+        if (!success)
+        {
+            return Result.Failure<OrderDto>(Error.Validation("The payment was not completed; the order is still open."));
+        }
+
+        var plan = await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == order.PlanId, ct);
+        var result = plan is null
+            ? Result.Failure<OrderDto>(Error.Conflict("The plan of this order no longer exists."))
+            : await TakeAndActivateAsync(order, plan, null, "پرداخت آنلاین", "online", ct);
+        if (result.IsFailure)
+        {
+            // The money was not used: the attempt does not count as paid.
+            await db.Payments.Where(p => p.Id == paymentId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, PaymentStatus.Failed), ct);
+        }
+
+        return result;
+    }
+
+    private async Task IssueInvoiceAsync(PlanOrder order, DateOnly? validUntil, string paidBy, CancellationToken ct)
+    {
+        if (await db.Invoices.AnyAsync(i => i.OrderId == order.Id, ct))
+        {
+            return;
+        }
+
+        var issued = clock.GetUtcNow();
+        var end = validUntil ?? Today;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var year = issued.Year;
+            var count = await db.Invoices.CountAsync(i => i.Number.StartsWith("INV-" + year + "-"), ct);
+            db.Invoices.Add(new PlanInvoice
+            {
+                Id = Guid.NewGuid(), Number = $"INV-{year}-{count + 1 + attempt:D5}", OrderId = order.Id, TenantId = order.TenantId, PlanName = order.PlanName,
+                Months = order.Months, PeriodStart = end.AddMonths(-order.Months).AddDays(1), PeriodEnd = end, Subtotal = order.Subtotal,
+                TaxPercent = order.TaxPercent, Tax = order.Tax, Total = order.Total, PaidBy = paidBy, IssuedAtUtc = issued,
+            });
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            catch (DbUpdateException)
+            {
+                // A second invoice for the same order, or the same number taken at the same moment.
+                db.ChangeTracker.Clear();
+                if (await db.Invoices.AnyAsync(i => i.OrderId == order.Id, ct))
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    public async Task<IReadOnlyList<InvoiceDto>> ListInvoicesAsync(Guid? tenantId, CancellationToken ct)
+    {
+        var rows = await db.Invoices.AsNoTracking().Where(i => tenantId == null || i.TenantId == tenantId).ToListAsync(ct);
+        return rows.OrderByDescending(i => i.IssuedAtUtc).Take(200).Select(i => new InvoiceDto(i.Id, i.Number, i.OrderId, i.TenantId, i.PlanName, i.Months,
+            i.PeriodStart, i.PeriodEnd, i.Subtotal, i.TaxPercent, i.Tax, i.Total, i.PaidBy, i.IssuedAtUtc)).ToList();
     }
 
     public async Task<Result<OrderDto>> RejectOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct)

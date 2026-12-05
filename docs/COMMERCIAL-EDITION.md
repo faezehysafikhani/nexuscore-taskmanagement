@@ -85,7 +85,14 @@ referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` 
 * **Routes** (`/api/plans`): `GET catalog`, `GET subscription`, `POST subscription/trial`; orders: `GET|POST orders`,
   `POST orders/{id}/cancel`; seller (`Plans.Manage`): `GET|POST|PUT admin/plans`, `GET admin/orders`, `POST admin/orders/{id}/approve|reject`,
   `PUT admin/tenants/{tenantId}/subscription`. (The direct `PUT subscription` of phase 1 is gone.)
-* **Not yet**: payment gateway, invoices, automatic renewal (phases 3-4).
+* **Sandbox payment and invoices (phase 3)**: with `Plans:Gateway = "Sandbox"` (set in `TM-Commercial-Api/appsettings.json`; remove it
+  when a real gateway exists) an open order can be paid online: `POST orders/{id}/pay` starts an attempt, `POST payments/{id}/sandbox
+  {success}` finishes it (no real money; the UI asks "was it successful?"). Success takes the order with the same conditional update
+  as a seller approval (two attempts cannot both win), starts the plan and issues the **invoice**; a failed attempt leaves the order
+  open for another try. Every approved order, paid online or approved by the seller, gets one invoice (unique per order) numbered
+  `INV-<year>-<5 digits>` with subtotal, tax and total apart. Routes: `GET gateway`, `GET invoices` (own), seller `GET admin/invoices`.
+  The UI lists invoices with a print page. Tables `Payments`, `Invoices` are created with the others.
+* **Not yet**: a real gateway, automatic renewal (phase 4).
 
 ## Rules worth knowing
 

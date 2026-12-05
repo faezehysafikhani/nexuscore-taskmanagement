@@ -10,6 +10,8 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<PlanOrder> Orders => Set<PlanOrder>();
+    public DbSet<PlanPayment> Payments => Set<PlanPayment>();
+    public DbSet<PlanInvoice> Invoices => Set<PlanInvoice>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -39,6 +41,29 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
             e.Property(x => x.Total).HasPrecision(18, 0);
             e.Property(x => x.TaxPercent).HasPrecision(5, 2);
             e.HasIndex(x => new { x.TenantId, x.Status });
+        });
+        modelBuilder.Entity<PlanPayment>(e =>
+        {
+            e.ToTable("Payments");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Gateway).HasMaxLength(30);
+            e.Property(x => x.Amount).HasPrecision(18, 0);
+            e.HasIndex(x => x.OrderId);
+        });
+        modelBuilder.Entity<PlanInvoice>(e =>
+        {
+            e.ToTable("Invoices");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Number).HasMaxLength(30);
+            e.Property(x => x.PlanName).HasMaxLength(100);
+            e.Property(x => x.PaidBy).HasMaxLength(20);
+            e.Property(x => x.Subtotal).HasPrecision(18, 0);
+            e.Property(x => x.Tax).HasPrecision(18, 0);
+            e.Property(x => x.Total).HasPrecision(18, 0);
+            e.Property(x => x.TaxPercent).HasPrecision(5, 2);
+            e.HasIndex(x => x.OrderId).IsUnique();
+            e.HasIndex(x => x.Number).IsUnique();
+            e.HasIndex(x => x.TenantId);
         });
         modelBuilder.Entity<Subscription>(e =>
         {

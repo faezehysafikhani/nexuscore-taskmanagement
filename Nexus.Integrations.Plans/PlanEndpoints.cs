@@ -44,11 +44,22 @@ public static class PlanEndpoints
                 user is { TenantId: { } t, UserId: { } me } ? (await s.CancelOrderAsync(t, me, id, ct)).ToApiResult() : Results.Unauthorized())
             .RequireAuthorization(TaskManagementPermissions.ManageMembership);
 
+        orders.MapPost("{id:guid}/pay", async (Guid id, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
+                user is { TenantId: { } t, UserId: { } me } ? (await s.StartPaymentAsync(t, me, id, ct)).ToApiResult() : Results.Unauthorized())
+            .RequireAuthorization(TaskManagementPermissions.ManageMembership);
+        group.MapGet("gateway", (IPlanService s) => Results.Ok(new { sandbox = s.SandboxEnabled }));
+        group.MapPost("payments/{id:guid}/sandbox", async (Guid id, SandboxResultRequest body, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
+                user.TenantId is { } t ? (await s.CompleteSandboxPaymentAsync(t, id, body.Success, ct)).ToApiResult() : Results.Unauthorized())
+            .RequireAuthorization(TaskManagementPermissions.ManageMembership);
+        group.MapGet("invoices", async (ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
+            user.TenantId is { } t ? Results.Ok(await s.ListInvoicesAsync(t, ct)) : Results.Unauthorized());
+
         var seller = group.MapGroup("admin").RequireAuthorization(CommercialPermissions.ManagePlans);
         seller.MapGet("plans", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.ListAsync(true, ct)));
         seller.MapPost("plans", async (SavePlanRequest body, IPlanService s, CancellationToken ct) => (await s.SaveAsync(null, body, ct)).ToApiResult());
         seller.MapPut("plans/{id:guid}", async (Guid id, SavePlanRequest body, IPlanService s, CancellationToken ct) => (await s.SaveAsync(id, body, ct)).ToApiResult());
         seller.MapGet("orders", async (OrderStatus? status, IPlanService s, CancellationToken ct) => Results.Ok(await s.ListAllOrdersAsync(status, ct)));
+        seller.MapGet("invoices", async (IPlanService s, CancellationToken ct) => Results.Ok(await s.ListInvoicesAsync(null, ct)));
         seller.MapPost("orders/{id:guid}/approve", async (Guid id, DecideOrderRequest body, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
             user.UserId is { } me ? (await s.ApproveOrderAsync(me, id, body, ct)).ToApiResult() : Results.Unauthorized());
         seller.MapPost("orders/{id:guid}/reject", async (Guid id, DecideOrderRequest body, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>

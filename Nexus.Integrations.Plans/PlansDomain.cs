@@ -82,3 +82,44 @@ public sealed class PlanOrder
     public DateTimeOffset? DecidedAtUtc { get; set; }
     public string? DecisionNote { get; set; }
 }
+
+public enum PaymentStatus { Started = 0, Succeeded = 1, Failed = 2 }
+
+/// <summary>One attempt to pay an order online. Only one attempt of an order can succeed: the order is taken with a conditional update.</summary>
+public sealed class PlanPayment
+{
+    public Guid Id { get; set; }
+    public Guid OrderId { get; set; }
+    public Guid TenantId { get; set; }
+    public decimal Amount { get; set; }
+
+    /// <summary>"sandbox" while there is no real gateway.</summary>
+    public string Gateway { get; set; } = string.Empty;
+    public PaymentStatus Status { get; set; }
+    public Guid StartedByUserId { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+}
+
+/// <summary>The invoice of an approved order: one per order, numbered in sequence, with the tax shown apart.</summary>
+public sealed class PlanInvoice
+{
+    public Guid Id { get; set; }
+
+    /// <summary>"INV-2026-00001".</summary>
+    public string Number { get; set; } = string.Empty;
+    public Guid OrderId { get; set; }
+    public Guid TenantId { get; set; }
+    public string PlanName { get; set; } = string.Empty;
+    public int Months { get; set; }
+    public DateOnly PeriodStart { get; set; }
+    public DateOnly PeriodEnd { get; set; }
+    public decimal Subtotal { get; set; }
+    public decimal TaxPercent { get; set; }
+    public decimal Tax { get; set; }
+    public decimal Total { get; set; }
+
+    /// <summary>"online" (paid through the gateway) or "manual" (the seller approved it).</summary>
+    public string PaidBy { get; set; } = string.Empty;
+    public DateTimeOffset IssuedAtUtc { get; set; }
+}
