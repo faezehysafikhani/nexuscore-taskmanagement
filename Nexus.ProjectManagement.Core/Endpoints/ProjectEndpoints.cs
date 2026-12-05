@@ -71,8 +71,10 @@ public static class ProjectEndpoints
                     : Results.Unauthorized())
             .RequireAuthorization(ProjectPermissions.Create);
 
-        group.MapPut("/{id:guid}", async (Guid id, UpdateProjectRequest request, IProjectService service, CancellationToken cancellationToken) =>
-                (await service.UpdateAsync(id, request, cancellationToken)).ToApiResult())
+        // Saving the charter and sending it for approval take the project's turn (IProjectCharterLock), so a save that was read before the
+        // charter was sent cannot be written after it, and two sends cannot start two approvals.
+        group.MapPut("/{id:guid}", async (Guid id, UpdateProjectRequest request, IProjectService service, IProjectCharterLock? charterLock, CancellationToken cancellationToken) =>
+                await InTurnAsync(charterLock, id, async () => (await service.UpdateAsync(id, request, cancellationToken)).ToApiResult(), cancellationToken))
             .RequireAuthorization(ProjectPermissions.Edit);
 
         group.MapPost("/{id:guid}/archive", async (Guid id, IProjectService service, CancellationToken cancellationToken) =>
@@ -87,8 +89,8 @@ public static class ProjectEndpoints
                 (await service.DeleteAsync(id, cancellationToken)).ToApiResult())
             .RequireAuthorization(ProjectPermissions.Remove);
 
-        group.MapPost("/{id:guid}/submit-for-approval", async (Guid id, IProjectService service, CancellationToken cancellationToken) =>
-                (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult())
+        group.MapPost("/{id:guid}/submit-for-approval", async (Guid id, IProjectService service, IProjectCharterLock? charterLock, CancellationToken cancellationToken) =>
+                await InTurnAsync(charterLock, id, async () => (await service.SubmitForApprovalAsync(id, cancellationToken)).ToApiResult(), cancellationToken))
             .RequireAuthorization(ProjectPermissions.Submit);
 
         // Repairs a project whose approval state drifted from its approval (see IProjectService.SyncApprovalAsync).
@@ -119,5 +121,25 @@ public static class ProjectEndpoints
             .RequireAuthorization();
 
         return app;
+    }
+
+    /// <summary>Runs one change to a project's charter in that project's turn; without a lock installed it just runs.</summary>
+    private static async Task<IResult> InTurnAsync(IProjectCharterLock? charterLock, Guid projectId, Func<Task<IResult>> work, CancellationToken cancellationToken)
+    {
+        if (charterLock is null)
+        {
+            return await work();
+        }
+
+        var turn = await charterLock.EnterAsync(projectId, cancellationToken);
+        if (turn is null)
+        {
+            return Result.Failure(Error.Conflict("این پروژه هم‌اکنون توسط کاربر دیگری در حال تغییر یا ارسال است. چند لحظه بعد دوباره تلاش کنید.")).ToApiResult();
+        }
+
+        await using (turn)
+        {
+            return await work();
+        }
     }
 }

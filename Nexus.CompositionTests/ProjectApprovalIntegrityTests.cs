@@ -450,6 +450,72 @@ public sealed class ProjectApprovalIntegrityTests
 
     // ------------------------------------------------------------------ the schema upgrade
 
+    // ------------------------------------------------------------------ the charter's own chain: order, people, locking
+
+    private static WorkflowInstanceService StrictCenter(WorkflowDbContext db) =>
+        new(new WorkflowInstanceRepository(db), db, new WorkflowDefinitionRepository(db), options: new WorkflowOptions { RequireDesignatedApprover = true });
+
+    [Fact]
+    public async Task Charter_StepsRunInTheirSavedOrder_EachOnlyForItsOwnApprover_AndTheTitleDecidesNothing()
+    {
+        var f = new Fixture();
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        var project = await f.NewProject();
+        // The first step is TITLED "final approval" - it must still not end the flow; the order is the saved one, not the titles.
+        await f.DefineForProject(project.Id,
+            new AddWorkflowStepRequest("تایید نهایی", first, null),
+            new AddWorkflowStepRequest("مالک", null, null, ApprovalParticipants.Owner),
+            new AddWorkflowStepRequest("سوم", last, null));
+
+        Assert.True((await f.Service().SubmitForApprovalAsync(project.Id, default)).IsSuccess);
+        var instance = await f.InstanceOf(project.Id);
+        Assert.Equal(new Guid?[] { first, Owner, last }, instance.GetSteps()!.OrderBy(step => step.Order).Select(step => step.ApproverUserId).ToArray());
+        var center = StrictCenter(f.Db);
+        var noComment = new DecideWorkflowInstanceRequest(null);
+
+        // Step 1 belongs to the first approver only: the owner (step 2) and the last one (step 3) cannot jump ahead.
+        Assert.False((await center.ApproveAsync(instance.Id, Owner, noComment, default)).IsSuccess);
+        Assert.False((await center.ApproveAsync(instance.Id, last, noComment, default)).IsSuccess);
+        Assert.True((await center.ApproveAsync(instance.Id, first, noComment, default)).IsSuccess);
+        await f.Service().SyncApprovalAsync(project.Id, default);
+        Assert.Equal(ApprovalStatus.PendingApproval, (await f.Projects.GetByIdAsync(project.Id, default))!.ApprovalStatus); // a step titled "final" ended nothing
+
+        // The one who already decided cannot decide the next step too.
+        Assert.False((await center.ApproveAsync(instance.Id, first, noComment, default)).IsSuccess);
+        Assert.False((await center.ApproveAsync(instance.Id, last, noComment, default)).IsSuccess);
+        Assert.True((await center.ApproveAsync(instance.Id, Owner, noComment, default)).IsSuccess);
+        Assert.False((await center.ApproveAsync(instance.Id, Owner, noComment, default)).IsSuccess);
+        Assert.True((await center.ApproveAsync(instance.Id, last, noComment, default)).IsSuccess);
+
+        var done = await f.Db.WorkflowInstances.Include(i => i.Decisions).SingleAsync(i => i.Id == instance.Id);
+        Assert.Equal(WorkflowInstanceStatus.Approved, done.Status);
+        Assert.Equal([1, 2, 3], done.Decisions.OrderBy(d => d.StepOrder).Select(d => d.StepOrder).ToArray());
+    }
+
+    [Fact]
+    public async Task Charter_ARejectionStopsTheChain_NextStepsNeverWake_AndTheCharterCanBeFixedAndSentAgain()
+    {
+        var f = new Fixture();
+        var second = Guid.NewGuid();
+        var project = await f.NewProject();
+        await f.DefineForProject(project.Id, new AddWorkflowStepRequest("اول", Approver, null), new AddWorkflowStepRequest("دوم", second, null));
+        await f.Service().SubmitForApprovalAsync(project.Id, default);
+        var instance = await f.InstanceOf(project.Id);
+        var center = StrictCenter(f.Db);
+
+        Assert.True((await center.RejectAsync(instance.Id, Approver, new DecideWorkflowInstanceRequest("ناقص است"), default)).IsSuccess);
+        Assert.False((await center.ApproveAsync(instance.Id, second, new DecideWorkflowInstanceRequest(null), default)).IsSuccess); // step 2 was never activated
+        Assert.Empty((await center.ListPendingForApproverAsync(Tenant, second, default)).Value!);
+
+        await f.Service().SyncApprovalAsync(project.Id, default);
+        Assert.Equal(ApprovalStatus.Rejected, (await f.Projects.GetByIdAsync(project.Id, default))!.ApprovalStatus);
+        Assert.True((await f.Service().UpdateAsync(project.Id, EditOf(project, description: "اصلاح شد"), default)).IsSuccess);
+        Assert.True((await f.Service().SubmitForApprovalAsync(project.Id, default)).IsSuccess);
+        Assert.Equal(2, await f.Db.WorkflowInstances.CountAsync(i => i.SubjectId == project.Id)); // the rejected run is kept, a new one runs
+        Assert.Equal(1, await f.Db.WorkflowInstances.CountAsync(i => i.SubjectId == project.Id && i.Status == WorkflowInstanceStatus.InProgress));
+    }
+
     [Fact]
     public void TheUpgradeScriptAndHelper_MatchTheModel_AndOnlyAddThings()
     {

@@ -18,6 +18,8 @@ public static class DependencyInjection
 
         services.AddScoped<IProjectManagementUnitOfWork>(provider => provider.GetRequiredService<ProjectManagementCoreDbContext>());
         services.AddScoped<IProjectRepository, ProjectRepository>();
+        // The project's turn for saving or sending its charter (see IProjectCharterLock).
+        services.AddScoped<IProjectCharterLock, SqlProjectCharterLock>();
 
         return services;
     }
