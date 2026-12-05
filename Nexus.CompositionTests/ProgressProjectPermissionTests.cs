@@ -36,7 +36,7 @@ public sealed class ProgressProjectPermissionTests
 
         public Fixture(bool withDecider = true)
         {
-            Reports = new ProgressService(new ProgressRepository(Db), Db, new NotConfigured(), _roles.Authorizer(withDecider));
+            Reports = new ProgressService(new ProgressRepository(Db), Db, new NotConfigured(), permissions: _roles.Authorizer(withDecider));
             Seed = new ProgressService(new ProgressRepository(Db), Db, new NotConfigured());
         }
 

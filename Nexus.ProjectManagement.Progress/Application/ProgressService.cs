@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Progress.Application.Dtos;
 using Nexus.ProjectManagement.Progress.Domain;
 using Nexus.ProjectManagement.Progress.Permissions;
@@ -13,6 +14,7 @@ public sealed class ProgressService(
     IProgressRepository repository,
     IProgressUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
+    IProjectOwnershipAuthorizer? ownership = null,
     IScopedPermissionAuthorizer? permissions = null) : IProgressService
 {
     public async Task<Result<IReadOnlyList<ProgressUpdateDto>>> ListForProjectsAsync(ListProgressUpdatesForProjectsRequest request, CancellationToken cancellationToken)
@@ -24,7 +26,7 @@ public sealed class ProgressService(
             return Result.Success<IReadOnlyList<ProgressUpdateDto>>([]);
         }
 
-        var items = await repository.ListByProjectsAsync(ids, cancellationToken);
+        var items = await ownership.VisibleAsync(await repository.ListByProjectsAsync(ids, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<ProgressUpdateDto>>(items.Select(ToDto).ToList());
     }
 
@@ -35,7 +37,7 @@ public sealed class ProgressService(
             return Result.Failure<IReadOnlyList<ProgressUpdateDto>>(notAllowed);
         }
 
-        var updates = await repository.ListByProjectAsync(projectId, cancellationToken);
+        var updates = await ownership.VisibleAsync(await repository.ListByProjectAsync(projectId, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<ProgressUpdateDto>>(updates.Select(ToDto).ToList());
     }
 
@@ -62,6 +64,11 @@ public sealed class ProgressService(
             return Result.Failure<ProgressUpdateDto>(notAllowed);
         }
 
+        if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } notContributor)
+        {
+            return Result.Failure<ProgressUpdateDto>(notContributor);
+        }
+
         var update = new ProgressUpdate(Guid.NewGuid(), request.TenantId, request.ProjectId, request.RegisterDate, request.PlannedProgress, request.ActualProgress);
         update.UpdateDetails(request.StatusDescription, request.PlannedProgress, request.ActualProgress, request.DelayReasons);
 
@@ -81,6 +88,11 @@ public sealed class ProgressService(
         if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
+        if (await ownership.ModifyAsync(update.ProjectId, update.CreatedByUserId, cancellationToken) is { } notOwner)
+        {
+            return Result.Failure<ProgressUpdateDto>(notOwner);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
@@ -107,6 +119,11 @@ public sealed class ProgressService(
             return Result.Failure(notAllowed);
         }
 
+        if (await ownership.ModifyAsync(progressUpdate.ProjectId, progressUpdate.CreatedByUserId, cancellationToken) is { } notOwner)
+        {
+            return Result.Failure(notOwner);
+        }
+
         // An approval request is already open for this progress update; deleting it now would leave the
         // workflow instance pointing at a subject that no longer exists.
         if (progressUpdate.ApprovalStatus == ApprovalStatus.PendingApproval)
@@ -130,6 +147,11 @@ public sealed class ProgressService(
         if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
+        if (await ownership.ModifyAsync(update.ProjectId, update.CreatedByUserId, cancellationToken) is { } notOwner)
+        {
+            return Result.Failure<ProgressUpdateDto>(notOwner);
         }
 
         // An item with its approvers is neither edited nor sent again until it is decided.
