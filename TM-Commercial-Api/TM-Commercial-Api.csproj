@@ -31,6 +31,7 @@
     <ProjectReference Include="..\Nexus.Integrations.TeamCapacity\Nexus.Integrations.TeamCapacity.csproj" />
     <ProjectReference Include="..\Nexus.Integrations.TeamPerformance\Nexus.Integrations.TeamPerformance.csproj" />
     <ProjectReference Include="..\Nexus.Integrations.CommercialWork\Nexus.Integrations.CommercialWork.csproj" />
+    <ProjectReference Include="..\Nexus.Integrations.Plans\Nexus.Integrations.Plans.csproj" />
 
     <!-- Calendar and meetings: the meeting people follow the organization structure; minutes make tasks -->
     <ProjectReference Include="..\Nexus.Calendar\Nexus.Calendar.csproj" />

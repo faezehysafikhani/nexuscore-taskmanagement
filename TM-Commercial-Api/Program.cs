@@ -33,6 +33,7 @@ using Nexus.Integrations.TaskNotifications;
 using Nexus.Integrations.TaskReporting;
 using Nexus.Integrations.TeamCapacity;
 using Nexus.Integrations.CommercialWork;
+using Nexus.Integrations.Plans;
 using Nexus.Integrations.TeamPerformance;
 
 using Nexus.Calendar;
@@ -116,6 +117,8 @@ builder.Services.AddTeamCapacity();
 builder.Services.AddTeamPerformance();
 // Deadline-extension requests and the task pool (commercial edition: own tables, created only for the features that are on)
 builder.Services.AddCommercialWork(builder.Configuration);
+// Plans and subscriptions (commercial edition: only where the Plans feature is on; narrows the features per organization)
+builder.Services.AddCommercialPlans(builder.Configuration);
 builder.Services.AddCalendarMeetings(builder.Configuration);
 builder.Services.AddCalendarOrgStructureIntegration();
 builder.Services.AddCalendarTasksIntegration();
@@ -435,6 +438,9 @@ app.UseSerilogRequestLogging();
 
 app.UseAuthentication();
 
+// The signed-in organization's plan: the features it includes, and read-only once it has run out (no gate unless Plans is on)
+app.UsePlanGate();
+
 app.UseNexusCoreRateLimiting();
 
 app.UseAuthorization();
@@ -515,6 +521,7 @@ app.MapOrgStructureEndpoints();
 
 app.MapTaskReportEndpoints();
 app.MapTeamCapacityEndpoints();
+app.MapPlanEndpoints();
 app.MapTeamPerformanceEndpoints();
 app.MapDeadlineExtensionEndpoints();
 app.MapTaskPoolEndpoints();

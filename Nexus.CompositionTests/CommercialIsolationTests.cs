@@ -13,12 +13,13 @@ public sealed class CommercialIsolationTests
     private static readonly string[] CommercialProjects =
     [
         "Nexus.Integrations.TeamCapacity", "Nexus.Integrations.CommercialWork", "Nexus.Integrations.TeamPerformance",
+        "Nexus.Integrations.Plans",
     ];
 
     private static readonly string[] NewFeatures =
     [
         CommercialFeature.ExecutiveDashboard, CommercialFeature.AuditTrail, CommercialFeature.TeamCapacity, CommercialFeature.DeadlineExtensions,
-        CommercialFeature.TaskPool, CommercialFeature.PerformanceReport, CommercialFeature.Escalation, CommercialFeature.Okr,
+        CommercialFeature.TaskPool, CommercialFeature.PerformanceReport, CommercialFeature.Escalation, CommercialFeature.Okr, CommercialFeature.PendingStatus, CommercialFeature.Plans,
     ];
 
     private static string Root()
@@ -40,7 +41,7 @@ public sealed class CommercialIsolationTests
                 Assert.DoesNotContain(project, text);
             }
 
-            Assert.DoesNotMatch(new Regex(@"AddCommercialPermissions|AddCommercialWork|AddTeamCapacity|AddTeamPerformance|MapOkrEndpoints|MapTaskPoolEndpoints|MapDeadlineExtensionEndpoints|MapTeamCapacityEndpoints|MapTeamPerformanceEndpoints"), text);
+            Assert.DoesNotMatch(new Regex(@"AddCommercialPermissions|AddCommercialPlans|UsePlanGate|MapPlanEndpoints|AddCommercialWork|AddTeamCapacity|AddTeamPerformance|MapOkrEndpoints|MapTaskPoolEndpoints|MapDeadlineExtensionEndpoints|MapTeamCapacityEndpoints|MapTeamPerformanceEndpoints"), text);
         }
     }
 

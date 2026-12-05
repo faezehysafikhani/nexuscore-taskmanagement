@@ -51,6 +51,37 @@ all permissions) see these menus. The UI hides the menu entries without the perm
 * No app / messenger notifications are sent by any of these features. Approving an extension moves the due date through the task
   itself, so the ordinary due-date notice and task history apply.
 
+## Plans and subscriptions (`Plans`, phase 1)
+
+Turns the commercial features into something sold: a **plan** is a bundle of limits and features, an organization's **subscription**
+says which plan it has and until when. Project `Nexus.Integrations.Plans` (own tables, schema `plans`: `Plans`, `Subscriptions`),
+referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` (on with `Edition:Commercial`).
+
+* **Starting plans** (created once, an admin edits them; prices are test values in tomans): `basic` (15 users, 5 GB, no sold feature),
+  `professional` (100 users, 50 GB: Gantt, deadline extensions, pool, dashboard, capacity, performance, attention), `enterprise`
+  (no limits, every sold feature) and the hidden `trial` (14 days, every sold feature).
+* **Sold features** (`PlanFeatures.Sellable`): ExecutiveDashboard, TaskPlanning, AuditTrail, TeamCapacity, DeadlineExtensions, TaskPool,
+  PerformanceReport, Escalation, Okr, PendingStatus, Automation, Webhooks. Anything else a host runs (identity security, custom
+  statuses, ...) is not decided by the plan.
+* **How it is enforced**: the host's edition flag stays the upper bound; a feature is on for an organization only if the host runs it
+  **and** its plan includes it. `PlanGateMiddleware` (after authentication) reads the organization's plan once per request, answers
+  403 `plan_feature_required` on the routes of a feature the plan lacks, and `PlanAwareEditionFeatures` narrows every in-code feature
+  check (and `/api/platform/edition`, so the UI hides the menus) for that request. Plan changes reach the gate at once; otherwise it
+  refreshes every 30 seconds. Background jobs, which have no request, use the host's answer.
+* **Limits**: assigning a plan writes its user / space limits and end date to the organization's existing membership, whose end is the
+  plan's end **plus 7 grace days**, so the existing "no new users / files when expired" rule applies after the grace.
+* **Status**: `Legacy` (no subscription: every feature the host runs, nothing changes for existing organizations), `Active`, `Trial`,
+  `Grace` (7 days past the end: everything works, with a warning), `ReadOnly` (after that: sold features are off and writes under
+  `/api/task-management`, `/api/deadline-extensions`, `/api/task-pool`, `/api/okr` answer 403 `subscription_expired`; reading, the board's
+  read-only POST, the membership and plans routes and signing in keep working so the organization can renew).
+* **Trial**: once per organization, 14 days. **Renewal** of the same plan continues from its end. **Moving to a smaller plan** is refused
+  while the organization uses more users or space than the new plan allows.
+* **Routes** (`/api/plans`): `GET catalog` (public plans), `GET subscription` (own plan and status), `PUT subscription` (give the
+  organization a plan: `{planCode, months}` or `{trial:true}`; needs `Membership.Manage`), `GET|POST|PUT admin/plans` (the catalog;
+  needs `Membership.Manage`).
+* **Not in phase 1**: choosing and paying for a plan by the organization itself, payment, invoices, automatic renewal (phases 2-4).
+  Until then an administrator assigns plans.
+
 ## Rules worth knowing
 
 * **Deadline extension**: only a responsible person asks (not the creator); only the task's creator (`OwnerUserId`, else
