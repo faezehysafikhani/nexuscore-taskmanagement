@@ -17,7 +17,8 @@ public sealed class MsProjectService(
     IProjectRepository projectRepository,
     IScheduleService scheduleService,
     IWaterfallUnitOfWork unitOfWork,
-    IScopedPermissionAuthorizer? permissions = null) : IMsProjectService
+    IScopedPermissionAuthorizer? permissions = null,
+    IScheduleLockGuard? lockGuard = null) : IMsProjectService
 {
     private const int MaxNameLength = 200;
     private const int MaxLagDays = 365;
@@ -33,6 +34,12 @@ public sealed class MsProjectService(
         if (await projectRepository.GetByIdAsync(projectId, cancellationToken) is null)
         {
             return Result.Failure<MsProjectImportResultDto>(Error.NotFound("Project not found."));
+        }
+
+        // An import replaces the plan; not while a saved change set is with the approvers.
+        if (lockGuard is not null && await lockGuard.CheckAsync(projectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<MsProjectImportResultDto>(locked);
         }
 
         var parsed = MsProjectXmlReader.Read(xml);

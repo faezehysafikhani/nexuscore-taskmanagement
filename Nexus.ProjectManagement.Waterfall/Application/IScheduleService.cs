@@ -14,6 +14,11 @@ public interface IScheduleService
     Task<Result<ProjectPlanDto>> GetPlanAsync(Guid projectId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This schedule service cannot produce a project plan.");
 
+    /// <summary>The plan for a screen that edits it: also the version a save must quote, the proposal still with the approvers (or the
+    /// last refused one) and the project's work calendar. The default is the plain plan.</summary>
+    Task<Result<ProjectPlanDto>> GetPlanAsync(Guid projectId, bool forEditing, CancellationToken cancellationToken) =>
+        GetPlanAsync(projectId, cancellationToken);
+
     /// <summary>The plans of several projects at once; a project whose plan cannot be calculated is left out.</summary>
     Task<Result<IReadOnlyList<ProjectPlanDto>>> GetPlansAsync(IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This schedule service cannot produce project plans.");

@@ -630,4 +630,17 @@ public sealed class WaterfallPlanningTests
             ("ScheduleBaselineActivities", "[WbsCode] nvarchar(50) NOT NULL"));
         SchemaUpgradeVerifier.AssertAdditiveOnly("2026-10-13-add-waterfall-planning.sql", typeof(WaterfallPlanningSchemaUpgrade));
     }
+
+    [Fact]
+    public void TheScheduleRevisionsUpgradeScriptAndHelper_MatchTheModel()
+    {
+        using var db = new WaterfallDbContext(
+            new DbContextOptionsBuilder<WaterfallDbContext>()
+                .UseSqlServer("Server=.;Database=ModelOnly;Trusted_Connection=True;TrustServerCertificate=True").Options);
+
+        SchemaUpgradeVerifier.AssertMatchesModel(
+            db, "waterfall", "2026-12-05-add-schedule-revisions.sql", typeof(WaterfallScheduleRevisionSchemaUpgrade),
+            ["ScheduleRevisions"]);
+        SchemaUpgradeVerifier.AssertAdditiveOnly("2026-12-05-add-schedule-revisions.sql", typeof(WaterfallScheduleRevisionSchemaUpgrade));
+    }
 }

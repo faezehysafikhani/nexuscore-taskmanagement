@@ -18,6 +18,9 @@ public static class ProjectWorkflowGroups
     public static IReadOnlyList<WorkflowGroup> All { get; } =
     [
         new("charter", [ProjectManagementSubjectTypes.Project], FinalApprovalByManager),
+        // A waterfall project's schedule: each save is one change set approved as a whole (see Waterfall's ScheduleChangeService). Without a
+        // chain for it, a save is applied at once; the reports of progress on activities stay in "activity_progress".
+        new("schedule", [ProjectManagementSubjectTypes.ProjectSchedule], FinalApprovalByManager),
         new("activity_progress",
             [ProjectManagementSubjectTypes.ActivityProgress, ProjectManagementSubjectTypes.AgileTaskStatus,
              ProjectManagementSubjectTypes.WaterfallActivity, ProjectManagementSubjectTypes.AgileTask],

@@ -9,7 +9,8 @@ public sealed record ActivityDto(
     DateOnly? StartDate, DateOnly? EndDate, int? DurationDays, decimal? ManHours, decimal Weight,
     decimal PlannedProgress, decimal ActualProgress, ApprovalStatus ApprovalStatus,
     bool IsMilestone = false,
-    decimal? Cost = null, ActivityLevel Importance = ActivityLevel.Medium, ActivityLevel Complexity = ActivityLevel.Medium);
+    decimal? Cost = null, ActivityLevel Importance = ActivityLevel.Medium, ActivityLevel Complexity = ActivityLevel.Medium,
+    int Position = 0);
 
 /// <summary>Cost, Importance and Complexity are optional: left out, a new activity gets no cost and medium levels.</summary>
 public sealed record CreateActivityRequest(

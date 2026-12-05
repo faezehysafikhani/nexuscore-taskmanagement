@@ -11,8 +11,12 @@ public sealed class ActivityDependencyService(
     IActivityDependencyRepository repository,
     IActivityRepository activityRepository,
     IWaterfallUnitOfWork unitOfWork,
-    IScopedPermissionAuthorizer? permissions = null) : IActivityDependencyService
+    IScopedPermissionAuthorizer? permissions = null,
+    IScheduleLockGuard? lockGuard = null) : IActivityDependencyService
 {
+    private async Task<Error?> LockedAsync(Guid projectId, CancellationToken cancellationToken) =>
+        lockGuard is null ? null : await lockGuard.CheckAsync(projectId, cancellationToken);
+
     public async Task<Result<IReadOnlyList<ActivityDependencyDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
         if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
@@ -29,6 +33,11 @@ public sealed class ActivityDependencyService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDependencyDto>(notAllowed);
+        }
+
+        if (await LockedAsync(request.ProjectId, cancellationToken) is { } createLocked)
+        {
+            return Result.Failure<ActivityDependencyDto>(createLocked);
         }
 
         if (request.PredecessorActivityId == request.SuccessorActivityId)
@@ -83,6 +92,11 @@ public sealed class ActivityDependencyService(
             return Result.Failure<ActivityDependencyDto>(notAllowed);
         }
 
+        if (await LockedAsync(dependency.ProjectId, cancellationToken) is { } updateLocked)
+        {
+            return Result.Failure<ActivityDependencyDto>(updateLocked);
+        }
+
         dependency.Update(request.Type, request.LagDays);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(dependency));
@@ -101,6 +115,11 @@ public sealed class ActivityDependencyService(
             return Result.Failure(notAllowed);
         }
 
+        if (await LockedAsync(dependency.ProjectId, cancellationToken) is { } deleteLocked)
+        {
+            return Result.Failure(deleteLocked);
+        }
+
         await repository.RemoveAsync(dependency, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success();
@@ -111,6 +130,11 @@ public sealed class ActivityDependencyService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<IReadOnlyList<ActivityDependencyDto>>(notAllowed);
+        }
+
+        if (await LockedAsync(request.ProjectId, cancellationToken) is { } predecessorLocked)
+        {
+            return Result.Failure<IReadOnlyList<ActivityDependencyDto>>(predecessorLocked);
         }
 
         var activities = await activityRepository.ListByProjectAsync(request.ProjectId, cancellationToken);

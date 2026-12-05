@@ -16,8 +16,13 @@ public sealed class ActivityService(
     IPlatformService platformService,
     WaterfallOptions? options = null,
     IScopedPermissionAuthorizer? permissions = null,
-    IItemResponsibleValidator? responsibleValidator = null) : IActivityService
+    IItemResponsibleValidator? responsibleValidator = null,
+    IScheduleLockGuard? lockGuard = null) : IActivityService
 {
+    /// <summary>The refusal while the project's schedule is with the approvers (null when it may be changed).</summary>
+    private async Task<Error?> LockedAsync(Guid projectId, CancellationToken cancellationToken) =>
+        lockGuard is null ? null : await lockGuard.CheckAsync(projectId, cancellationToken);
+
     public async Task<Result<IReadOnlyList<ActivityDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
         if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed)
@@ -50,6 +55,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.Create, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        if (await LockedAsync(request.ProjectId, cancellationToken) is { } createLocked)
+        {
+            return Result.Failure<ActivityDto>(createLocked);
         }
 
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -102,6 +112,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        if (await LockedAsync(activity.ProjectId, cancellationToken) is { } updateLocked)
+        {
+            return Result.Failure<ActivityDto>(updateLocked);
         }
 
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -174,6 +189,12 @@ public sealed class ActivityService(
             return Result.Failure<ActivityDto>(notAllowed);
         }
 
+        // The planned figure belongs to the plan: it is not changed under the approvers (the actual figure alone is, see UpdateActualProgressAsync).
+        if (await LockedAsync(activity.ProjectId, cancellationToken) is { } progressLocked)
+        {
+            return Result.Failure<ActivityDto>(progressLocked);
+        }
+
         activity.UpdateProgress(request.PlannedProgress, request.ActualProgress);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(activity));
@@ -215,6 +236,11 @@ public sealed class ActivityService(
             return Result.Failure(notAllowed);
         }
 
+        if (await LockedAsync(activity.ProjectId, cancellationToken) is { } deleteLocked)
+        {
+            return Result.Failure(deleteLocked);
+        }
+
         var siblings = await repository.ListByProjectAsync(activity.ProjectId, cancellationToken);
         if (siblings.Any(a => a.ParentActivityId == id))
         {
@@ -241,6 +267,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Delete, cancellationToken) is { } notAllowed)
         {
             return Result.Failure(notAllowed);
+        }
+
+        if (await LockedAsync(activity.ProjectId, cancellationToken) is { } deleteAllLocked)
+        {
+            return Result.Failure(deleteAllLocked);
         }
 
         var all = await repository.ListByProjectAsync(activity.ProjectId, cancellationToken);
@@ -337,5 +368,5 @@ public sealed class ActivityService(
         activity.Name, activity.Description, activity.DeliverableId, activity.ResponsibleUserId, activity.ApproverUserId,
         activity.StartDate, activity.EndDate, activity.DurationDays, activity.ManHours, activity.Weight,
         activity.PlannedProgress, activity.ActualProgress, activity.ApprovalStatus, activity.IsMilestone,
-        activity.Cost, activity.Importance, activity.Complexity);
+        activity.Cost, activity.Importance, activity.Complexity, activity.Position);
 }

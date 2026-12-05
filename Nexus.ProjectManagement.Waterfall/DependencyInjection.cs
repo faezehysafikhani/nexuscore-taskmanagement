@@ -35,6 +35,8 @@ public static class DependencyInjection
         services.AddScoped<IScheduleBaselineService, ScheduleBaselineService>();
         services.AddScoped<IProgressCurveService, ProgressCurveService>();
         services.AddScoped<IMsProjectService, MsProjectService>();
+        services.AddScoped<IScheduleChangeService, ScheduleChangeService>();
+        services.AddScoped<IScheduleLockGuard, ScheduleLockGuard>();
 
         // Defaults that an installed integration replaces: no calendars known (every day is a
         // working day), and the system clock.
@@ -53,6 +55,8 @@ public static class DependencyInjection
         services.AddScoped<IDomainEventHandler<ApprovalRejected>, ActivityApprovalRejectedHandler>();
         services.AddScoped<IDomainEventHandler<ApprovalGranted>, ActivityProgressApprovalGrantedHandler>();
         services.AddScoped<IDomainEventHandler<ApprovalRejected>, ActivityProgressApprovalRejectedHandler>();
+        services.AddScoped<IDomainEventHandler<ApprovalGranted>, ScheduleRevisionApprovalGrantedHandler>();
+        services.AddScoped<IDomainEventHandler<ApprovalRejected>, ScheduleRevisionApprovalRejectedHandler>();
 
         services.AddAuthorization(options =>
         {

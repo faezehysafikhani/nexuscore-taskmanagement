@@ -236,6 +236,7 @@ public static class NexusProjectManagementBundle
         await StrategySchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<StrategyManagementDbContext>(), cancellationToken);
         await WaterfallSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);
         await WaterfallPlanningSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);
+        await WaterfallScheduleRevisionSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<WaterfallDbContext>(), cancellationToken);
         await AgileSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<AgileDbContext>(), cancellationToken);
         await AgileTaskStatusSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<AgileDbContext>(), cancellationToken);
         await RiskSchemaUpgrade.EnsureCurrentAsync(sp.GetRequiredService<RiskManagementDbContext>(), cancellationToken);

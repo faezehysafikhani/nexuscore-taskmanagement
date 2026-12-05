@@ -14,6 +14,7 @@ public sealed class WaterfallDbContext(DbContextOptions<WaterfallDbContext> opti
     public DbSet<ScheduleBaselineActivity> ScheduleBaselineActivities => Set<ScheduleBaselineActivity>();
     public DbSet<WaterfallProjectSettings> ProjectSettings => Set<WaterfallProjectSettings>();
     public DbSet<ActivityProgressSubmission> ProgressSubmissions => Set<ActivityProgressSubmission>();
+    public DbSet<ScheduleRevision> ScheduleRevisions => Set<ScheduleRevision>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -27,12 +27,12 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         "GET /msproject/export", "POST /msproject/import",
         "GET /s-curve", "GET /progress-snapshots", "POST /progress-snapshots", "DELETE /progress-snapshots/{id:guid}",
         "GET /baselines", "GET /baselines/{id:guid}", "GET /baselines/{id:guid}/variance", "POST /baselines", "DELETE /baselines/{id:guid}",
-        "GET /schedule", "GET /schedule/plan", "POST /schedule/plans", "POST /schedule/apply",
+        "GET /schedule", "GET /schedule/plan", "POST /schedule/plans", "POST /schedule/apply", "POST /schedule/changes", "GET /schedule/revisions/{id:guid}",
         "GET /settings", "POST /settings/for-projects", "PUT /settings",
     ];
 
     /// <summary>What a test acts on: the project and one of each item, put there by an administrator.</summary>
-    public sealed record Ids(Guid Tenant, Guid Project, Guid ActivityA, Guid ActivityB, Guid Dependency, Guid Baseline, Guid Snapshot, Guid Submission);
+    public sealed record Ids(Guid Tenant, Guid Project, Guid ActivityA, Guid ActivityB, Guid Dependency, Guid Baseline, Guid Snapshot, Guid Submission, Guid Revision = default);
 
 
     private static readonly DateOnly Start = new(2026, 10, 1);
@@ -67,6 +67,7 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/schedule?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/schedule/plan?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Post, _ => $"{Base}/schedule/plans", i => new { projectIds = new[] { i.Project } }, ListsAcrossProjects: true),
+        new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/schedule/revisions/{i.Revision}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Get, i => $"{Base}/settings?projectId={i.Project}", _ => null),
         new(WaterfallPermissions.View, HttpMethod.Post, _ => $"{Base}/settings/for-projects", i => new { projectIds = new[] { i.Project } }, ListsAcrossProjects: true),
 
@@ -77,6 +78,8 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         new(WaterfallPermissions.Edit, HttpMethod.Put, i => $"{Base}/activities/{i.ActivityA}/progress", _ => new { plannedProgress = 20, actualProgress = 10 }),
         new(WaterfallPermissions.Edit, HttpMethod.Put, i => $"{Base}/activities/{i.ActivityA}/actual-progress", _ => new { actualProgress = 15 }),
         new(WaterfallPermissions.Edit, HttpMethod.Put, i => $"{Base}/progress-submissions/{i.Submission}/confirmed-progress", _ => new { progress = 12 }),
+
+        new(WaterfallPermissions.Edit, HttpMethod.Post, _ => $"{Base}/schedule/changes", i => new { projectId = i.Project, baseVersion = "none" }),
 
         new(WaterfallPermissions.Submit, HttpMethod.Post, i => $"{Base}/activities/{i.ActivityA}/submit-for-approval", _ => null),
         new(WaterfallPermissions.SubmitProgress, HttpMethod.Post, _ => $"{Base}/progress-submissions",
@@ -116,7 +119,17 @@ public sealed class WaterfallHttpTests(ProjectRolesEnabledHost host) : IClassFix
         var baseline = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/baselines", new { tenantId, projectId = scene.ProjectId, name = "Agreed" }, wrapper: "baseline");
         var snapshot = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/progress-snapshots", new { tenantId, projectId = scene.ProjectId, note = "start" });
         var submission = await ProjectRouteTable.CreatedAsync(host, admin, $"{Base}/progress-submissions", new { tenantId, projectId = scene.ProjectId, activityId = a, progress = 10 });
-        return (new Ids(tenantId, scene.ProjectId, a, b, dependency, baseline, snapshot, submission), scene);
+
+        // One decided (applied) revision, so the lock is not held while the table walks the other routes.
+        var revisionId = Guid.NewGuid();
+        await using (var scope = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateAsyncScope(host.ServicesForTests))
+        {
+            var revision = new Nexus.ProjectManagement.Waterfall.Domain.ScheduleRevision(revisionId, tenantId, scene.ProjectId, admin.Id, "v", "{}", 0, 0, 0);
+            revision.MarkApplied(DateTimeOffset.UtcNow);
+            await Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Nexus.ProjectManagement.Waterfall.Application.IScheduleRevisionRepository>(scope.ServiceProvider).AddAsync(revision, default);
+            await Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Nexus.ProjectManagement.Waterfall.Application.IWaterfallUnitOfWork>(scope.ServiceProvider).SaveChangesAsync();
+        }
+        return (new Ids(tenantId, scene.ProjectId, a, b, dependency, baseline, snapshot, submission, revisionId), scene);
     }
 
     private Task AssertRoutesAsync(PmCaller caller, Ids ids, Func<ProjectRoute<Ids>, bool> allowed, string who) =>

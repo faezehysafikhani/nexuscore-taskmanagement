@@ -26,7 +26,10 @@ public static class ProjectManagementSubjectTypes
     public const string ActionStatus = "ActionStatus";
     public const string RiskResponseStatus = "RiskResponseStatus";
 
+    /// <summary>One saved change set of a waterfall project's schedule (all of its added, changed and removed activities approved as a unit).</summary>
+    public const string ProjectSchedule = "ProjectSchedule";
+
     public static IReadOnlyList<string> All { get; } =
         [Project, WaterfallActivity, AgileTask, Risk, Stakeholder, ProgressUpdate, DelayReason, ProjectDocument, Action, Contract, ContractAddendum, ContractInvoice,
-         ActivityProgress, AgileTaskStatus, ActionStatus, RiskResponseStatus];
+         ActivityProgress, AgileTaskStatus, ActionStatus, RiskResponseStatus, ProjectSchedule];
 }

@@ -14,8 +14,13 @@ public sealed class ScheduleService(
     IWaterfallUnitOfWork unitOfWork,
     TimeProvider timeProvider,
     IWaterfallSettingsRepository? settingsRepository = null,
-    WaterfallOptions? options = null) : IScheduleService
+    WaterfallOptions? options = null,
+    IScheduleRevisionRepository? revisions = null,
+    IScheduleLockGuard? lockGuard = null) : IScheduleService
 {
+    /// <summary>How many days of the work calendar a screen that edits the plan is given (about 16 years from the plan's first day).</summary>
+    private const int CalendarDays = 6000;
+
     public async Task<Result<ScheduleDto>> GetScheduleAsync(Guid projectId, CancellationToken cancellationToken)
     {
         var loaded = await LoadAndComputeAsync(projectId, cancellationToken);
@@ -40,6 +45,61 @@ public sealed class ScheduleService(
             ToDto(loaded, applied: false)));
     }
 
+    public async Task<Result<ProjectPlanDto>> GetPlanAsync(Guid projectId, bool forEditing, CancellationToken cancellationToken)
+    {
+        var loaded = await LoadAndComputeAsync(projectId, cancellationToken);
+        if (loaded.Calculation.IsFailure)
+        {
+            return Result.Failure<ProjectPlanDto>(loaded.Calculation.Error);
+        }
+
+        var plan = new ProjectPlanDto(
+            projectId,
+            WaterfallSettingsService.ToDto(projectId, loaded.Stored, options),
+            loaded.Activities.Values.OrderBy(a => a.Position).ThenBy(a => a.CreatedAtUtc).ThenBy(a => a.Name, StringComparer.Ordinal).Select(ToDto).ToList(),
+            loaded.Dependencies.Select(ToDto).ToList(),
+            ToDto(loaded, applied: false));
+        if (!forEditing)
+        {
+            return Result.Success(plan);
+        }
+
+        var calculation = loaded.Calculation.Value!;
+        DateOnly? from = null;
+        string? mask = null;
+        if (calculation.UsesWorkCalendar)
+        {
+            // The same working-day answers the server's own arithmetic used, so the screen needs no copy of the holiday rules.
+            from = calculation.Result.Axis.BaseDate;
+            var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            var days = Math.Max(CalendarDays, today.DayNumber - from.Value.DayNumber + 366);
+            mask = string.Create(days, (calculation.Calendar, from.Value), static (span, state) =>
+            {
+                for (var i = 0; i < span.Length; i++)
+                {
+                    span[i] = state.Calendar.IsWorkingDay(state.Item2.AddDays(i)) ? '1' : '0';
+                }
+            });
+        }
+
+        var pending = revisions is null ? null : await revisions.GetPendingAsync(projectId, cancellationToken);
+        var unapplied = pending is null && revisions is not null ? await revisions.GetLastUnappliedAsync(projectId, cancellationToken) : null;
+        return Result.Success(plan with
+        {
+            Version = ScheduleVersion.Of(loaded.Activities.Values, loaded.Dependencies),
+            Pending = Summary(pending),
+            LastUnapplied = Summary(unapplied),
+            WorkingDaysFrom = from,
+            WorkingDays = mask,
+            RollUpSummaryWeights = options?.RollUpSummaryWeights == true,
+            ProjectStartDate = loaded.ProjectStart
+        });
+    }
+
+    private static ScheduleRevisionSummaryDto? Summary(ScheduleRevision? revision) => revision is null ? null : new ScheduleRevisionSummaryDto(
+        revision.Id, revision.SubmittedByUserId, revision.CreatedAtUtc, revision.Status,
+        revision.AddedCount, revision.ChangedCount, revision.RemovedCount, revision.DecisionComment);
+
     public async Task<Result<IReadOnlyList<ProjectPlanDto>>> GetPlansAsync(IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken)
     {
         var plans = new List<ProjectPlanDto>();
@@ -62,6 +122,11 @@ public sealed class ScheduleService(
 
     public async Task<Result<ScheduleDto>> ApplyScheduleAsync(Guid projectId, CancellationToken cancellationToken)
     {
+        if (lockGuard is not null && await lockGuard.CheckAsync(projectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ScheduleDto>(locked);
+        }
+
         var loaded = await LoadAndComputeAsync(projectId, cancellationToken);
         if (loaded.Calculation.IsFailure)
         {
@@ -85,7 +150,7 @@ public sealed class ScheduleService(
 
     private sealed record Loaded(
         Result<ScheduleCalculation> Calculation, Dictionary<Guid, Activity> Activities, IReadOnlyList<ActivityDependency> Dependencies,
-        WaterfallProjectSettings? Stored, WaterfallSettingsDto Settings);
+        WaterfallProjectSettings? Stored, WaterfallSettingsDto Settings, DateOnly? ProjectStart = null);
 
     /// <summary>Loads the project's plan and runs the calculator; also returns the activity
     /// entities so Apply can write to them.</summary>
@@ -170,7 +235,7 @@ public sealed class ScheduleService(
 
         return new Loaded(
             Result.Success(new ScheduleCalculation(projectId, result, calendar is not null, warnings, effectiveCalendar, settings.PlannedProgress, weightsOff)),
-            byId, dependencies, stored, settings);
+            byId, dependencies, stored, settings, project.StartDate);
     }
 
     /// <summary>Gives every leaf its effective weight and every group the sum of its children's.</summary>

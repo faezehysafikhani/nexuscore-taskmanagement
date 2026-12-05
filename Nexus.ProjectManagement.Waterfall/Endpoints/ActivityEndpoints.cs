@@ -74,6 +74,7 @@ public static class ActivityEndpoints
 
         app.MapActivityDependencyEndpoints();
         app.MapScheduleEndpoints();
+        app.MapScheduleChangeEndpoints();
         app.MapWaterfallSettingsEndpoints();
         app.MapActivityProgressSubmissionEndpoints();
         app.MapScheduleBaselineEndpoints();

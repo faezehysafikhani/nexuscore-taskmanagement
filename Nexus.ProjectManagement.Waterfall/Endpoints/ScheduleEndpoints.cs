@@ -29,7 +29,7 @@ public static class ScheduleEndpoints
         group.MapGet("/plan", async (Guid projectId, IScheduleService service, [FromServices] IScopedPermissionAuthorizer? permissions, CancellationToken cancellationToken) =>
                 await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.View, cancellationToken) is { } notAllowed
                     ? Result.Failure(notAllowed).ToApiResult()
-                    : (await service.GetPlanAsync(projectId, cancellationToken)).ToApiResult())
+                    : (await service.GetPlanAsync(projectId, forEditing: true, cancellationToken)).ToApiResult())
             .RequireAuthorization(WaterfallPermissions.View);
 
         group.MapPost("/plans", async (ProjectPlansForProjectsRequest request, IScheduleService service, [FromServices] IScopedPermissionAuthorizer? permissions, CancellationToken cancellationToken) =>

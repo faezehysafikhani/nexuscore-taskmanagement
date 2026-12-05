@@ -10,7 +10,8 @@ public sealed class WaterfallSettingsService(
     IWaterfallSettingsRepository repository,
     IWaterfallUnitOfWork unitOfWork,
     WaterfallOptions? options = null,
-    IScopedPermissionAuthorizer? permissions = null) : IWaterfallSettingsService
+    IScopedPermissionAuthorizer? permissions = null,
+    IScheduleLockGuard? lockGuard = null) : IWaterfallSettingsService
 {
     public const int DefaultTimeFactor = 34;
     public const int DefaultCostFactor = 33;
@@ -46,6 +47,12 @@ public sealed class WaterfallSettingsService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<WaterfallSettingsDto>(notAllowed);
+        }
+
+        // How the plan is weighed decides every figure of the proposal under review: not changed meanwhile.
+        if (lockGuard is not null && await lockGuard.CheckAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<WaterfallSettingsDto>(locked);
         }
 
         if (!Enum.IsDefined(request.Weighting) || !Enum.IsDefined(request.PlannedProgress))

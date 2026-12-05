@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<IProgressSnapshotRepository, ProgressSnapshotRepository>();
         services.AddScoped<IWaterfallSettingsRepository, WaterfallSettingsRepository>();
         services.AddScoped<IActivityProgressSubmissionRepository, ActivityProgressSubmissionRepository>();
+        services.AddScoped<IScheduleRevisionRepository, ScheduleRevisionRepository>();
 
         return services;
     }
