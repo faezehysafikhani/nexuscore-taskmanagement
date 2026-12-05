@@ -18,6 +18,14 @@ public interface IProjectOwnershipAuthorizer
 
     Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken);
 
+    /// <summary>Changing, deleting or sending an item that already exists: the project's manager, owner or an administrator, or the
+    /// team member who created it. Another member's item is refused.</summary>
+    Task<Error?> CheckModifyAsync(Guid projectId, Guid? createdByUserId, CancellationToken cancellationToken);
+
+    /// <summary>Drops the drafts (items not yet sent for approval) that belong to someone else, unless the caller manages the project.</summary>
+    Task<IReadOnlyList<T>> HideOthersDraftsAsync<T>(
+        IReadOnlyList<T> items, Func<T, Guid> projectOf, Func<T, bool> isDraft, Func<T, Guid?> createdBy, CancellationToken cancellationToken);
+
     /// <summary>Whether <paramref name="userId"/> may be named responsible on the project: its manager, owner or a team member.</summary>
     Task<Error?> CheckResponsibleAsync(Guid projectId, Guid? userId, CancellationToken cancellationToken);
 }
@@ -31,6 +39,56 @@ public sealed class ProjectOwnershipAuthorizer(
     public Task<Error?> CheckManageAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: false, cancellationToken);
 
     public Task<Error?> CheckContributeAsync(Guid projectId, CancellationToken cancellationToken) => CheckAsync(projectId, includeTeam: true, cancellationToken);
+
+    public async Task<Error?> CheckModifyAsync(Guid projectId, Guid? createdByUserId, CancellationToken cancellationToken)
+    {
+        if (options?.EnforceOwnership != true || currentUser.UserId is not { } userId)
+        {
+            return null;
+        }
+
+        // The creator may always change their own item (they passed the contribute check to make it); anyone else needs to manage.
+        if (createdByUserId == userId)
+        {
+            return await CheckAsync(projectId, includeTeam: true, cancellationToken);
+        }
+
+        return await CheckAsync(projectId, includeTeam: false, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<T>> HideOthersDraftsAsync<T>(
+        IReadOnlyList<T> items, Func<T, Guid> projectOf, Func<T, bool> isDraft, Func<T, Guid?> createdBy, CancellationToken cancellationToken)
+    {
+        if (options?.EnforceOwnership != true || currentUser.UserId is not { } userId)
+        {
+            return items;
+        }
+
+        var managesProject = new Dictionary<Guid, bool>();
+        var visible = new List<T>(items.Count);
+        foreach (var item in items)
+        {
+            if (!isDraft(item) || createdBy(item) == userId)
+            {
+                visible.Add(item);
+                continue;
+            }
+
+            var project = projectOf(item);
+            if (!managesProject.TryGetValue(project, out var manages))
+            {
+                manages = await CheckAsync(project, includeTeam: false, cancellationToken) is null;
+                managesProject[project] = manages;
+            }
+
+            if (manages)
+            {
+                visible.Add(item);
+            }
+        }
+
+        return visible;
+    }
 
     public async Task<Error?> CheckResponsibleAsync(Guid projectId, Guid? userId, CancellationToken cancellationToken)
     {
@@ -85,6 +143,13 @@ public static class ProjectOwnershipExtensions
 
     public static Task<Error?> ContributeAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, CancellationToken cancellationToken) =>
         authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckContributeAsync(projectId, cancellationToken);
+
+    public static Task<Error?> ModifyAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, Guid? createdByUserId, CancellationToken cancellationToken) =>
+        authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckModifyAsync(projectId, createdByUserId, cancellationToken);
+
+    public static Task<IReadOnlyList<T>> VisibleAsync<T>(
+        this IProjectOwnershipAuthorizer? authorizer, IReadOnlyList<T> items, Func<T, Guid> projectOf, Func<T, bool> isDraft, Func<T, Guid?> createdBy, CancellationToken cancellationToken) =>
+        authorizer is null ? Task.FromResult(items) : authorizer.HideOthersDraftsAsync(items, projectOf, isDraft, createdBy, cancellationToken);
 
     public static Task<Error?> ResponsibleAsync(this IProjectOwnershipAuthorizer? authorizer, Guid projectId, Guid? userId, CancellationToken cancellationToken) =>
         authorizer is null ? Task.FromResult<Error?>(null) : authorizer.CheckResponsibleAsync(projectId, userId, cancellationToken);

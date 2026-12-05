@@ -17,7 +17,7 @@ public sealed class StakeholderService(
 {
     public async Task<Result<IReadOnlyList<StakeholderDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        var stakeholders = await repository.ListByProjectAsync(projectId, cancellationToken);
+        var stakeholders = await ownership.VisibleAsync(await repository.ListByProjectAsync(projectId, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         var settings = await SettingsForAsync([projectId], cancellationToken);
         return Result.Success<IReadOnlyList<StakeholderDto>>(stakeholders.Select(s => ToDto(s, settings)).ToList());
     }
@@ -30,7 +30,7 @@ public sealed class StakeholderService(
             return Result.Success<IReadOnlyList<StakeholderDto>>([]);
         }
 
-        var stakeholders = await repository.ListByProjectsAsync(ids, cancellationToken);
+        var stakeholders = await ownership.VisibleAsync(await repository.ListByProjectsAsync(ids, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         var settings = await SettingsForAsync(ids, cancellationToken);
         return Result.Success<IReadOnlyList<StakeholderDto>>(stakeholders.Select(s => ToDto(s, settings)).ToList());
     }
@@ -167,7 +167,7 @@ public sealed class StakeholderService(
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
         }
 
-        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<StakeholderDto>(denied);
         }
@@ -197,7 +197,7 @@ public sealed class StakeholderService(
             return Result.Failure(Error.NotFound("Stakeholder not found."));
         }
 
-        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -222,7 +222,7 @@ public sealed class StakeholderService(
             return Result.Failure<StakeholderDto>(Error.NotFound("Stakeholder not found."));
         }
 
-        if (await ownership.ContributeAsync(stakeholder.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<StakeholderDto>(denied);
         }

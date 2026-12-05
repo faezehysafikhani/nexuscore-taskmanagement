@@ -25,13 +25,13 @@ public sealed class DelayReasonService(
             return Result.Success<IReadOnlyList<DelayReasonDto>>([]);
         }
 
-        var items = await repository.ListByProjectsAsync(ids, cancellationToken);
+        var items = await ownership.VisibleAsync(await repository.ListByProjectsAsync(ids, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<DelayReasonDto>>(items.Select(ToDto).ToList());
     }
 
     public async Task<Result<IReadOnlyList<DelayReasonDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        var reasons = await repository.ListByProjectAsync(projectId, cancellationToken);
+        var reasons = await ownership.VisibleAsync(await repository.ListByProjectAsync(projectId, cancellationToken), x => x.ProjectId, x => x.ApprovalStatus == ApprovalStatus.NotSubmitted, x => x.CreatedByUserId, cancellationToken);
         return Result.Success<IReadOnlyList<DelayReasonDto>>(reasons.Select(ToDto).ToList());
     }
 
@@ -71,7 +71,7 @@ public sealed class DelayReasonService(
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
         }
 
-        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<DelayReasonDto>(denied);
         }
@@ -100,7 +100,7 @@ public sealed class DelayReasonService(
             return Result.Failure(Error.NotFound("Delay reason not found."));
         }
 
-        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
         }
@@ -125,7 +125,7 @@ public sealed class DelayReasonService(
             return Result.Failure<DelayReasonDto>(Error.NotFound("Delay reason not found."));
         }
 
-        if (await ownership.ContributeAsync(reason.ProjectId, cancellationToken) is { } denied)
+        if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure<DelayReasonDto>(denied);
         }
