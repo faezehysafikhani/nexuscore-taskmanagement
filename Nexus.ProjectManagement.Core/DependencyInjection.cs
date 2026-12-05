@@ -23,6 +23,7 @@ public static class DependencyInjection
         var options = new ProjectOptions();
         configure?.Invoke(options);
         services.AddSingleton(options);
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, ProjectSubjectLocator>();
         services.AddScoped<ProjectVisibilityCheck>();
         services.AddScoped<IProjectService, ProjectService>();
         services.AddScoped<IProjectOwnershipAuthorizer, ProjectOwnershipAuthorizer>();

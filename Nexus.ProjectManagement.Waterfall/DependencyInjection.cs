@@ -24,6 +24,7 @@ public static class DependencyInjection
         configure?.Invoke(options);
         services.AddSingleton(options);
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, WaterfallSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, WaterfallProjectDeletionParticipant>();services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<IActivityDependencyService, ActivityDependencyService>();
         services.AddScoped<IScheduleService, ScheduleService>();

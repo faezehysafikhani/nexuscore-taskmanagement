@@ -14,6 +14,7 @@ public static class DependencyInjection
     public static IServiceCollection AddProjectWorkflowIntegration(this IServiceCollection services)
     {
         services.AddScoped<IProjectWorkflowConfigurationService, ProjectWorkflowConfigurationService>();
+        services.AddScoped<IApprovalStatusService, ApprovalStatusService>();
         services.AddScoped<IProjectWorkflowSettingsService, ProjectWorkflowSettingsService>();
         services.AddScoped<IApprovalParticipantResolver, ProjectApprovalParticipantResolver>();
         services.AddSingleton<IPermissionCatalog, ProjectWorkflowPermissionCatalog>();

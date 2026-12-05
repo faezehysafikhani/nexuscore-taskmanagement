@@ -19,6 +19,7 @@ public static class DependencyInjection
     public static IServiceCollection AddStakeholderManagement(this IServiceCollection services)
     {
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, StakeholderSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, StakeholderProjectDeletionParticipant>();services.AddScoped<IStakeholderService, StakeholderService>();
         services.AddScoped<IValidator<CreateStakeholderRequest>, CreateStakeholderRequestValidator>();
         services.AddScoped<IValidator<UpdateStakeholderRequest>, UpdateStakeholderRequestValidator>();

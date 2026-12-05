@@ -19,6 +19,7 @@ public static class DependencyInjection
     public static IServiceCollection AddRiskManagement(this IServiceCollection services)
     {
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, RiskSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, RiskProjectDeletionParticipant>();services.AddScoped<IRiskService, RiskService>();
         services.AddScoped<IValidator<CreateRiskRequest>, CreateRiskRequestValidator>();
         services.AddScoped<IValidator<UpdateRiskRequest>, UpdateRiskRequestValidator>();

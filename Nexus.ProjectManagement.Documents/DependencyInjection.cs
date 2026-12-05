@@ -20,6 +20,7 @@ public static class DependencyInjection
     public static IServiceCollection AddProjectDocuments(this IServiceCollection services)
     {
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, DocumentSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, DocumentsProjectDeletionParticipant>();services.AddScoped<IProjectDocumentService, ProjectDocumentService>();
         services.AddScoped<IValidator<UploadProjectDocumentRequest>, UploadProjectDocumentRequestValidator>();
         services.AddScoped<IValidator<UpdateProjectDocumentRequest>, UpdateProjectDocumentRequestValidator>();

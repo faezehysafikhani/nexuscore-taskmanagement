@@ -16,6 +16,19 @@ public static class ProjectWorkflowEndpoints
     {
         var group = app.MapGroup("/api/integrations/project-workflow").WithTags("Project Workflow").RequireAuthorization();
 
+        // Read-only "approval status" of one thing: validated against the project, authorised by the thing's own project View permission.
+        group.MapGet("/projects/{projectId:guid}/approval-status", async (
+                ICurrentUserContext currentUser, Guid projectId, string subjectType, Guid subjectId, IApprovalStatusService service, CancellationToken cancellationToken) =>
+            {
+                if (currentUser.TenantId is null)
+                {
+                    return Results.Unauthorized();
+                }
+
+                return (await service.GetAsync(currentUser.TenantId.Value, projectId, subjectType, subjectId, cancellationToken)).ToApiResult();
+            })
+            .RequireAuthorization(WorkflowPermissions.View);
+
         group.MapGet("/subject-types", () => Results.Ok(ProjectManagementSubjectTypes.All))
             .RequireAuthorization(ProjectWorkflowPermissions.Configure);
 

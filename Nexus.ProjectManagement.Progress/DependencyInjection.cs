@@ -19,6 +19,7 @@ public static class DependencyInjection
     public static IServiceCollection AddProgressManagement(this IServiceCollection services)
     {
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, ProgressSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, ProgressProjectDeletionParticipant>();services.AddScoped<IProgressService, ProgressService>();
         services.AddScoped<IValidator<CreateProgressUpdateRequest>, CreateProgressUpdateRequestValidator>();
         services.AddScoped<IValidator<UpdateProgressUpdateRequest>, UpdateProgressUpdateRequestValidator>();

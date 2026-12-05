@@ -21,6 +21,7 @@ public static class DependencyInjection
     public static IServiceCollection AddAgilePlanning(this IServiceCollection services)
     {
         
+        services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectLocator, AgileSubjectLocator>();
         services.AddScoped<IProjectDeletionParticipant, AgileProjectDeletionParticipant>();services.AddScoped<IAgileTaskService, AgileTaskService>();
         services.AddScoped<ISprintService, SprintService>();
         services.AddScoped<IAgileBoardService, AgileBoardService>();
