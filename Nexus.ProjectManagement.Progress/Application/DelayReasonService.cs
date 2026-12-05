@@ -16,7 +16,8 @@ public sealed class DelayReasonService(
     IProgressUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
     IProjectOwnershipAuthorizer? ownership = null,
-    IScopedPermissionAuthorizer? permissions = null) : IDelayReasonService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IDelayReasonService
 {
     public const string SubjectType = "DelayReason";
 
@@ -67,6 +68,11 @@ public sealed class DelayReasonService(
             return Result.Failure<DelayReasonDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<DelayReasonDto>(locked);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<DelayReasonDto>(denied);
@@ -96,6 +102,11 @@ public sealed class DelayReasonService(
         if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<DelayReasonDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(reason.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<DelayReasonDto>(locked);
         }
 
         if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)
@@ -132,6 +143,11 @@ public sealed class DelayReasonService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(reason.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -160,6 +176,11 @@ public sealed class DelayReasonService(
         if (await permissions.RequireAsync(PermissionScope.Project, reason.ProjectId, DelayReasonPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<DelayReasonDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(reason.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<DelayReasonDto>(locked);
         }
 
         if (await ownership.ModifyAsync(reason.ProjectId, reason.CreatedByUserId, cancellationToken) is { } denied)

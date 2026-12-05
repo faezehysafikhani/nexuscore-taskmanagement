@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
@@ -16,6 +17,7 @@ public sealed class ActivityService(
     IPlatformService platformService,
     WaterfallOptions? options = null,
     IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null,
     IItemResponsibleValidator? responsibleValidator = null,
     IScheduleLockGuard? lockGuard = null) : IActivityService
 {
@@ -55,6 +57,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.Create, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ActivityDto>(locked);
         }
 
         if (await LockedAsync(request.ProjectId, cancellationToken) is { } createLocked)
@@ -112,6 +119,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(activity.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ActivityDto>(locked);
         }
 
         if (await LockedAsync(activity.ProjectId, cancellationToken) is { } updateLocked)
@@ -236,6 +248,11 @@ public sealed class ActivityService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(activity.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await LockedAsync(activity.ProjectId, cancellationToken) is { } deleteLocked)
         {
             return Result.Failure(deleteLocked);
@@ -267,6 +284,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Delete, cancellationToken) is { } notAllowed)
         {
             return Result.Failure(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(activity.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
         }
 
         if (await LockedAsync(activity.ProjectId, cancellationToken) is { } deleteAllLocked)
@@ -344,6 +366,11 @@ public sealed class ActivityService(
         if (await permissions.RequireAsync(PermissionScope.Project, activity.ProjectId, WaterfallPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ActivityDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(activity.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ActivityDto>(locked);
         }
 
         var subject = new ApprovalSubject("WaterfallActivity", activity.Id, activity.TenantId, ScopeType: "Project", ScopeId: activity.ProjectId);

@@ -20,7 +20,8 @@ public sealed class RiskService(
     IApprovalRequester approvalRequester,
     IRiskSettingsRepository? settingsRepository = null,
     IProjectOwnershipAuthorizer? ownership = null,
-    IScopedPermissionAuthorizer? permissions = null) : IRiskService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IRiskService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -95,6 +96,11 @@ public sealed class RiskService(
             return Result.Failure<RiskDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<RiskDto>(locked);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<RiskDto>(denied);
@@ -131,6 +137,11 @@ public sealed class RiskService(
         if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(risk.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<RiskDto>(locked);
         }
 
         if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)
@@ -174,6 +185,11 @@ public sealed class RiskService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(risk.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -202,6 +218,11 @@ public sealed class RiskService(
         if (await permissions.RequireAsync(PermissionScope.Project, risk.ProjectId, RiskPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<RiskDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(risk.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<RiskDto>(locked);
         }
 
         if (await ownership.ModifyAsync(risk.ProjectId, risk.CreatedByUserId, cancellationToken) is { } denied)

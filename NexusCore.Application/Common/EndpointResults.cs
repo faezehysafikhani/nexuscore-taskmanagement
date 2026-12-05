@@ -49,6 +49,7 @@ public static class EndpointResults
             "project.already_pending" => StatusCodes.Status409Conflict,
             "project.already_approved" => StatusCodes.Status409Conflict,
             "project.not_approved" => StatusCodes.Status409Conflict,
+            "project.charter_not_approved" => StatusCodes.Status409Conflict,
             "project.forbidden" => StatusCodes.Status403Forbidden,
             // A register item with its approvers: not edited, not sent again.
             // A project's schedule with its approvers (not changed under them), or opened before somebody else's change.

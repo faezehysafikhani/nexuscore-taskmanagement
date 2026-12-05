@@ -18,7 +18,8 @@ public sealed class ProjectDocumentService(
     ICurrentUserContext currentUser,
     IUploadPolicyReader uploadPolicy,
     IProjectOwnershipAuthorizer? ownership = null,
-    IScopedPermissionAuthorizer? permissions = null) : IProjectDocumentService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IProjectDocumentService
 {
     public async Task<Result<IReadOnlyList<ProjectDocumentDto>>> ListForProjectsAsync(ListProjectDocumentsForProjectsRequest request, CancellationToken cancellationToken)
     {
@@ -81,6 +82,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure<ProjectDocumentDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProjectDocumentDto>(locked);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<ProjectDocumentDto>(denied);
@@ -124,6 +130,11 @@ public sealed class ProjectDocumentService(
         if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProjectDocumentDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(document.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProjectDocumentDto>(locked);
         }
 
         if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
@@ -182,6 +193,11 @@ public sealed class ProjectDocumentService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(document.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -235,6 +251,11 @@ public sealed class ProjectDocumentService(
         if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Upload, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProjectDocumentVersionDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(document.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProjectDocumentVersionDto>(locked);
         }
 
         if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)
@@ -322,6 +343,11 @@ public sealed class ProjectDocumentService(
         if (await permissions.RequireAsync(PermissionScope.Project, document.ProjectId, ProjectDocumentPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProjectDocumentDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(document.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProjectDocumentDto>(locked);
         }
 
         if (await ownership.ModifyAsync(document.ProjectId, document.CreatedByUserId, cancellationToken) is { } denied)

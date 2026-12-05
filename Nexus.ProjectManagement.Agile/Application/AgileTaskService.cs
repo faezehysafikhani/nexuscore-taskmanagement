@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Agile.Permissions;
 using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
@@ -15,6 +16,7 @@ public sealed class AgileTaskService(
     IAgileChecklistRepository checklistRepository,
     SprintTracker sprintTracker,
     IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null,
     IItemResponsibleValidator? responsibleValidator = null) : IAgileTaskService
 {
     public async Task<Result<IReadOnlyList<AgileTaskDto>>> ListByProjectAsync(Guid projectId, int? sprintNumber, CancellationToken cancellationToken)
@@ -63,6 +65,11 @@ public sealed class AgileTaskService(
             return Result.Failure<AgileTaskDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<AgileTaskDto>(locked);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Title))
         {
             return Result.Failure<AgileTaskDto>(Error.Validation("Title is required."));
@@ -102,6 +109,11 @@ public sealed class AgileTaskService(
         if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(task.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<AgileTaskDto>(locked);
         }
 
         // Only a changed responsible person is checked, so editing other fields keeps working on tasks assigned before this rule.
@@ -152,6 +164,11 @@ public sealed class AgileTaskService(
         if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(task.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<AgileTaskDto>(locked);
         }
 
         var before = TaskSprintState.Of(task);
@@ -207,6 +224,11 @@ public sealed class AgileTaskService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(task.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         // The task's checklist goes with it, and a sprint that counted it no longer does.
         await checklistRepository.RemoveRangeAsync(await checklistRepository.ListByTaskAsync(id, cancellationToken), cancellationToken);
         await sprintTracker.RecordChangeAsync(task.TenantId, task.ProjectId, task.Id, TaskSprintState.Of(task), TaskSprintState.None, cancellationToken);
@@ -246,6 +268,11 @@ public sealed class AgileTaskService(
         if (await permissions.RequireAsync(PermissionScope.Project, task.ProjectId, AgilePermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<AgileTaskDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(task.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<AgileTaskDto>(locked);
         }
 
         var subject = new ApprovalSubject("AgileTask", task.Id, task.TenantId, ScopeType: "Project", ScopeId: task.ProjectId);

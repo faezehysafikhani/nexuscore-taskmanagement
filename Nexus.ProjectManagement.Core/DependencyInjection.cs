@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<ProjectVisibilityCheck>();
         services.AddScoped<IProjectService, ProjectService>();
         services.AddScoped<IProjectOwnershipAuthorizer, ProjectOwnershipAuthorizer>();
+        services.AddScoped<IProjectReadinessGate, ProjectReadinessGate>();
         services.AddScoped<NexusCore.Application.Approvals.IApprovalSubjectDescriber, ProjectApprovalSubjectDescriber>();
         services.AddScoped<IProjectProgressService, ProjectProgressService>();
         services.TryAddSingleton(TimeProvider.System);

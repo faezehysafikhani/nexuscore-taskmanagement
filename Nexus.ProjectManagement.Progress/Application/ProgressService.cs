@@ -15,7 +15,8 @@ public sealed class ProgressService(
     IProgressUnitOfWork unitOfWork,
     IApprovalRequester approvalRequester,
     IProjectOwnershipAuthorizer? ownership = null,
-    IScopedPermissionAuthorizer? permissions = null) : IProgressService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IProgressService
 {
     public async Task<Result<IReadOnlyList<ProgressUpdateDto>>> ListForProjectsAsync(ListProgressUpdatesForProjectsRequest request, CancellationToken cancellationToken)
     {
@@ -64,6 +65,11 @@ public sealed class ProgressService(
             return Result.Failure<ProgressUpdateDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProgressUpdateDto>(locked);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } notContributor)
         {
             return Result.Failure<ProgressUpdateDto>(notContributor);
@@ -88,6 +94,11 @@ public sealed class ProgressService(
         if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(update.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProgressUpdateDto>(locked);
         }
 
         if (await ownership.ModifyAsync(update.ProjectId, update.CreatedByUserId, cancellationToken) is { } notOwner)
@@ -119,6 +130,11 @@ public sealed class ProgressService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(progressUpdate.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await ownership.ModifyAsync(progressUpdate.ProjectId, progressUpdate.CreatedByUserId, cancellationToken) is { } notOwner)
         {
             return Result.Failure(notOwner);
@@ -147,6 +163,11 @@ public sealed class ProgressService(
         if (await permissions.RequireAsync(PermissionScope.Project, update.ProjectId, ProgressPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ProgressUpdateDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(update.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ProgressUpdateDto>(locked);
         }
 
         if (await ownership.ModifyAsync(update.ProjectId, update.CreatedByUserId, cancellationToken) is { } notOwner)

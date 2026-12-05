@@ -32,3 +32,25 @@ user - with `Features:ProjectAccess:Enabled` both off and on. What each part doe
   started up to eight approvals, and a save read before the send could be written after it. Now the two take a per-project turn (SQL Server:
   `sp_getapplock` on a connection of its own, so it covers every server; tests: in-process). The second one sees what the first left: a second
   send gets 409 `already_pending`, a save after a send gets 409 `pending_approval`.
+
+## When the project's other sections open (operational readiness)
+
+Until a project's **first charter is approved**, only the charter and the settings are usable. The schedule, team, risks, stakeholders,
+status, delays, documents, actions, contracts, invoices and the agile backlog/sprints are locked - in the screens and in the backend.
+
+* **The one rule** (`ProjectReadiness.IsOperational`, mirrored in the frontend's `services/projectReadiness.ts`): approval status `Approved`,
+  or a work status past Draft (the first approval moves Draft to Active; an amendment sent back to approval never moves it back, so a
+  running project whose approved charter is being amended is **not** locked). It is NOT: having a ProjectId, a saved draft, a sent
+  charter, a decided middle step, a rejection, a role, or any frontend state.
+* **No workflow for the charter** (project chain with no steps, or none configured): sending the charter approves it at once
+  (existing `StartApprovalAsync` -> `Approve`), no approval request is invented; that is what opens the project. A saved draft alone does not.
+* **Backend lock**: `IProjectReadinessGate` (Core) answers `409 project.charter_not_approved`; asked by the write paths (create / edit /
+  delete / submit) of risks, stakeholders, documents, delay reasons, progress/status updates, waterfall activities, links, baselines, the
+  schedule batch save, MS Project import, agile sprints and backlog tasks. It applies to everyone (administrators included) and is
+  separate from permissions: it grants nothing, and the permission check still runs first. Not asked: the charter, the charter's approval,
+  settings (workflow chains, governance settings, waterfall weighting), project roles, reports of a responsible person, the internal
+  `ApplyVerified...` paths. Not yet guarded (need the owners' go-ahead): team membership, contracts and invoices
+  (next to `ContractAccess.cs`), deliverables and KPIs (their modules do not reference Core).
+* **Settings before the project exists**: the settings tab is open from the first moment. Without an id its edits live in the page
+  (`SettingsDraft`), survive tab changes and the charter getting its id, and are sent only by the settings tab's own save (which says
+  plainly it did not save while there is no project). Sending the charter with unsaved settings asks first (never saves them silently).

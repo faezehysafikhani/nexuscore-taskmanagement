@@ -16,7 +16,8 @@ public sealed class StakeholderService(
     IApprovalRequester approvalRequester,
     IStakeholderSettingsRepository? settingsRepository = null,
     IProjectOwnershipAuthorizer? ownership = null,
-    IScopedPermissionAuthorizer? permissions = null) : IStakeholderService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IStakeholderService
 {
     public async Task<Result<IReadOnlyList<StakeholderDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -177,6 +178,11 @@ public sealed class StakeholderService(
             return Result.Failure<StakeholderDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<StakeholderDto>(locked);
+        }
+
         if (await ownership.ContributeAsync(request.ProjectId, cancellationToken) is { } denied)
         {
             return Result.Failure<StakeholderDto>(denied);
@@ -207,6 +213,11 @@ public sealed class StakeholderService(
         if (await permissions.RequireAsync(PermissionScope.Project, stakeholder.ProjectId, StakeholderPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<StakeholderDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(stakeholder.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<StakeholderDto>(locked);
         }
 
         if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)
@@ -244,6 +255,11 @@ public sealed class StakeholderService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(stakeholder.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)
         {
             return Result.Failure(denied);
@@ -272,6 +288,11 @@ public sealed class StakeholderService(
         if (await permissions.RequireAsync(PermissionScope.Project, stakeholder.ProjectId, StakeholderPermissions.Submit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<StakeholderDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(stakeholder.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<StakeholderDto>(locked);
         }
 
         if (await ownership.ModifyAsync(stakeholder.ProjectId, stakeholder.CreatedByUserId, cancellationToken) is { } denied)

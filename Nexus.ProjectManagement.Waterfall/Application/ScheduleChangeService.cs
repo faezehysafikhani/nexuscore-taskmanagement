@@ -31,6 +31,7 @@ public sealed class ScheduleChangeService(
     TimeProvider timeProvider,
     ICurrentUserContext? currentUser = null,
     IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null,
     IItemResponsibleValidator? responsibleValidator = null,
     IApprovalTracker? approvalTracker = null,
     IPlatformService? platformService = null,
@@ -55,6 +56,11 @@ public sealed class ScheduleChangeService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.Edit, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<SaveScheduleChangesResult>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SaveScheduleChangesResult>(locked);
         }
 
         var sent = new StoredChangeSet(

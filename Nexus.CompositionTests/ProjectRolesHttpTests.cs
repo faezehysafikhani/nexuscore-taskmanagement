@@ -291,6 +291,7 @@ public abstract class ProjectRolesHost : IAsyncLifetime
     {
         using var scope = _app.Services.CreateScope();
         var project = new Project(Guid.NewGuid(), tenant, "Project", $"P{Interlocked.Increment(ref _serial)}", ProjectType.Waterfall, manager, owner);
+        project.Approve(); // the first charter is approved: the project's other sections are open (see ProjectReadiness)
         await scope.ServiceProvider.GetRequiredService<IProjectRepository>().AddAsync(project, default);
         await scope.ServiceProvider.GetRequiredService<IProjectManagementUnitOfWork>().SaveChangesAsync();
 

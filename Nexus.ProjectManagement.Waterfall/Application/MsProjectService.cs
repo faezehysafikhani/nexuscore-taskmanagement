@@ -18,6 +18,7 @@ public sealed class MsProjectService(
     IScheduleService scheduleService,
     IWaterfallUnitOfWork unitOfWork,
     IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null,
     IScheduleLockGuard? lockGuard = null) : IMsProjectService
 {
     private const int MaxNameLength = 200;
@@ -29,6 +30,11 @@ public sealed class MsProjectService(
         if (await permissions.RequireAsync(PermissionScope.Project, projectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<MsProjectImportResultDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(projectId, cancellationToken) is { } notReady)
+        {
+            return Result.Failure<MsProjectImportResultDto>(notReady);
         }
 
         if (await projectRepository.GetByIdAsync(projectId, cancellationToken) is null)

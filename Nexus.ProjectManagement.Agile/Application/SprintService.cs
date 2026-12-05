@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using Nexus.ProjectManagement.Agile.Permissions;
 using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Agile.Application.Dtos;
@@ -12,7 +13,8 @@ public sealed class SprintService(
     IAgileTaskRepository taskRepository,
     IAgileUnitOfWork unitOfWork,
     SprintTracker tracker,
-    IScopedPermissionAuthorizer? permissions = null) : ISprintService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : ISprintService
 {
     public async Task<Result<IReadOnlyList<SprintDto>>> ListByProjectAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -43,6 +45,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<IReadOnlyList<SprintDto>>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<IReadOnlyList<SprintDto>>(locked);
         }
 
         if (request.Count is < 0 or > MaxSprintCount)
@@ -111,6 +118,11 @@ public sealed class SprintService(
             return Result.Failure<SprintDto>(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SprintDto>(locked);
+        }
+
         var dateError = ValidateDates(request.StartDate, request.EndDate);
         if (dateError is not null)
         {
@@ -138,6 +150,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<SprintDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SprintDto>(locked);
         }
 
         if (sprint.Status == SprintStatus.Completed)
@@ -172,6 +189,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<SprintDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SprintDto>(locked);
         }
 
         if (sprint.Status != SprintStatus.Planned)
@@ -215,6 +237,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<CompleteSprintResultDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<CompleteSprintResultDto>(locked);
         }
 
         if (sprint.Status != SprintStatus.Active)
@@ -269,6 +296,11 @@ public sealed class SprintService(
             return Result.Failure(notAllowed);
         }
 
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
+        }
+
         if (sprint.Status != SprintStatus.Planned)
         {
             return Result.Failure(Error.Conflict("Only a planned sprint can be deleted; an active or completed one is part of the project's history."));
@@ -296,6 +328,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<SprintDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SprintDto>(locked);
         }
 
         if (sprint.Status == SprintStatus.Completed)
@@ -337,6 +374,11 @@ public sealed class SprintService(
         if (await permissions.RequireAsync(PermissionScope.Project, sprint.ProjectId, AgilePermissions.ManageSprints, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<SprintDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(sprint.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<SprintDto>(locked);
         }
 
         if (sprint.Status == SprintStatus.Completed)

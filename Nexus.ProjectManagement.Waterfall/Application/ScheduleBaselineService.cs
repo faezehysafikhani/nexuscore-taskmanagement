@@ -1,3 +1,4 @@
+using Nexus.ProjectManagement.Core.Application;
 using NexusCore.Application.Identity.Permissions;
 using Nexus.ProjectManagement.Waterfall.Permissions;
 using Nexus.ProjectManagement.Waterfall.Application.Dtos;
@@ -12,7 +13,8 @@ public sealed class ScheduleBaselineService(
     IWaterfallUnitOfWork unitOfWork,
     IProgressSnapshotRepository? progressSnapshots = null,
     TimeProvider? timeProvider = null,
-    IScopedPermissionAuthorizer? permissions = null) : IScheduleBaselineService
+    IScopedPermissionAuthorizer? permissions = null,
+    IProjectReadinessGate? readiness = null) : IScheduleBaselineService
 {
     /// <summary>A project's baselines are for a handful of agreed plans, not a change log.</summary>
     public const int MaxBaselinesPerProject = 50;
@@ -54,6 +56,11 @@ public sealed class ScheduleBaselineService(
         if (await permissions.RequireAsync(PermissionScope.Project, request.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure<ScheduleBaselineDetailDto>(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(request.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure<ScheduleBaselineDetailDto>(locked);
         }
 
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -132,6 +139,11 @@ public sealed class ScheduleBaselineService(
         if (await permissions.RequireAsync(PermissionScope.Project, baseline.ProjectId, WaterfallPermissions.ManageSchedule, cancellationToken) is { } notAllowed)
         {
             return Result.Failure(notAllowed);
+        }
+
+        if (await readiness.EnsureOperationalAsync(baseline.ProjectId, cancellationToken) is { } locked)
+        {
+            return Result.Failure(locked);
         }
 
         var activities = await repository.ListActivitiesAsync([id], cancellationToken);
