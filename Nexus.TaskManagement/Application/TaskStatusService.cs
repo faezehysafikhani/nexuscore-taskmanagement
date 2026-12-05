@@ -8,7 +8,8 @@ namespace Nexus.TaskManagement.Application;
 public sealed class TaskStatusService(
     ITaskStatusRepository repository,
     ITaskManagementUnitOfWork unitOfWork,
-    ICurrentUserContext currentUser) : ITaskStatusService
+    ICurrentUserContext currentUser,
+    NexusCore.Application.Editions.IEditionFeatures? features = null) : ITaskStatusService
 {
     public static TaskStatusDto ToDto(TaskStatusDefinition s) => new(s.Id, s.Name, s.Category, s.Color, s.SortOrder, s.IsActive);
 
@@ -17,6 +18,11 @@ public sealed class TaskStatusService(
         if (currentUser.TenantId is null)
         {
             return Result.Failure<IReadOnlyList<TaskStatusDto>>(Error.Unauthorized());
+        }
+
+        if (PendingStatus.Enabled(features))
+        {
+            await PendingStatus.EnsureAsync(repository, unitOfWork, currentUser.TenantId.Value, cancellationToken);
         }
 
         var list = await repository.ListAsync(currentUser.TenantId.Value, cancellationToken);
@@ -64,6 +70,12 @@ public sealed class TaskStatusService(
 
         // Changing the category moves the tasks that show this status only the next time their status is
         // set; their stored category stays as it was, so a report never changes under a task's feet.
+        // The pending status keeps its meaning: only its name, colour and place can change.
+        if (PendingStatus.IsPending(status))
+        {
+            request = request with { Category = TaskItemStatus.Paused, IsActive = true };
+        }
+
         status.Update(request.Name, request.Category, request.Color, request.SortOrder, request.IsActive);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(ToDto(status));
@@ -80,6 +92,11 @@ public sealed class TaskStatusService(
         if (status is null)
         {
             return Result.Failure(Error.NotFound("Status not found."));
+        }
+
+        if (PendingStatus.IsPending(status))
+        {
+            return Result.Failure(Error.Conflict("The pending status is part of the system and cannot be deleted; rename it if you need another name."));
         }
 
         await repository.RemoveAsync(status, cancellationToken);

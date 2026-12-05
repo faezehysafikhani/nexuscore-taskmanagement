@@ -746,13 +746,19 @@ public sealed class TaskService(
             return Result.Failure<TaskDto>(Error.Conflict("This task is waiting for review; it is completed when the review approves it."));
         }
 
-        var refusal = await TaskPlanningRules.CheckAsync(planning, task, newStatus, currentUser.UserId, cancellationToken);
+        var refusal = await TaskPlanningRules.CheckAsync(planning, task, newStatus, currentUser.UserId, cancellationToken, custom?.Id);
         if (refusal is not null)
         {
             return Result.Failure<TaskDto>(Error.Conflict(refusal));
         }
 
         var previous = task.Status;
+        // Leaving the pending status ends the blocker it stood for.
+        if (PendingStatus.IsPending(task) && custom?.Id != task.CustomStatusId)
+        {
+            task.SetBlockedReason(null);
+        }
+
         // Past due and not done (finished and paused tasks are not "overdue"): whoever cares about
         // it is told when its status changes.
         var wasOverdue = task.Recurrence is null

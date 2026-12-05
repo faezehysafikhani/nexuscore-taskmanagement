@@ -17,7 +17,9 @@ public sealed class TaskPlanningService(
     ITaskManagementUnitOfWork unitOfWork,
     ITaskAccessScope access,
     ITaskActivityService activity,
-    ICurrentUserContext currentUser) : ITaskPlanningService
+    ICurrentUserContext currentUser,
+    ITaskStatusRepository? statusRepository = null,
+    NexusCore.Application.Editions.IEditionFeatures? features = null) : ITaskPlanningService
 {
     public const int MaxCriteria = 50;
     public const int MaxBulkSubTasks = 100;
@@ -141,7 +143,41 @@ public sealed class TaskPlanningService(
         task.SetBlockedReason(request.Reason);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await activity.RecordAsync(taskId, task.BlockedReason is null ? "Blocker cleared" : "Blocked", task.BlockedReason, cancellationToken);
+        await SyncPendingAsync(task, cancellationToken);
         return Result.Success(await BuildAsync(task, cancellationToken));
+    }
+
+    /// <summary>
+    /// A task is pending while it has a blocker (see <see cref="PendingStatus"/>): a new blocker makes a task that is not
+    /// started or under way pending, and clearing it lets the pending task go on. Only where the pending status exists.
+    /// </summary>
+    private async Task SyncPendingAsync(TaskItem task, CancellationToken cancellationToken)
+    {
+        if (statusRepository is null || !PendingStatus.Enabled(features) || task.IsInReview)
+        {
+            return;
+        }
+
+        if (task.BlockedReason is not null)
+        {
+            if (task.Status is TaskItemStatus.Todo or TaskItemStatus.InProgress)
+            {
+                var pending = await PendingStatus.EnsureAsync(statusRepository, unitOfWork, task.TenantId, cancellationToken);
+                await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(null, pending.Id), cancellationToken);
+            }
+
+            return;
+        }
+
+        if (PendingStatus.IsPending(task))
+        {
+            // Back to work; when the in-progress limit refuses, it waits as not started.
+            var back = await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(TaskItemStatus.InProgress), cancellationToken);
+            if (!back.IsSuccess)
+            {
+                await tasks.ChangeStatusAsync(task.Id, new ChangeTaskStatusRequest(TaskItemStatus.Todo), cancellationToken);
+            }
+        }
     }
 
     // --- criteria ---
@@ -280,8 +316,13 @@ public static class TaskPlanningRules
 {
     /// <summary>A refusal message for moving the task to <paramref name="newStatus"/>, or null when it may.</summary>
     public static async Task<string?> CheckAsync(
-        ITaskPlanningRepository repository, TaskItem task, TaskItemStatus newStatus, Guid? actingUserId, CancellationToken cancellationToken)
+        ITaskPlanningRepository repository, TaskItem task, TaskItemStatus newStatus, Guid? actingUserId, CancellationToken cancellationToken, Guid? customStatusId = null)
     {
+        if (customStatusId is { } custom && custom == PendingStatus.IdFor(task.TenantId) && string.IsNullOrWhiteSpace(task.BlockedReason))
+        {
+            return "Register the blocker first: a task is pending because of something in its way.";
+        }
+
         if (newStatus == TaskItemStatus.Completed && task.Status != TaskItemStatus.Completed)
         {
             var open = await repository.CountOpenBlockersAsync(task.TenantId, task.Id, cancellationToken);
