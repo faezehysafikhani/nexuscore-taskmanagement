@@ -27,8 +27,11 @@ public sealed record CreateOrderRequest(string PlanCode, int Months, string? Ref
 public sealed record DecideOrderRequest(string? Note);
 
 public sealed record OrderDto(
-    Guid Id, Guid TenantId, string PlanCode, string PlanName, int Months, decimal Subtotal, decimal TaxPercent, decimal Tax, decimal Total,
+    Guid Id, Guid TenantId, string PlanCode, string PlanName, int Months, decimal Subtotal, decimal Credit, decimal TaxPercent, decimal Tax, decimal Total,
     string? Reference, string Status, Guid RequestedByUserId, string? RequestedByName, DateTimeOffset CreatedAtUtc, DateTimeOffset? DecidedAtUtc, string? DecisionNote);
+
+/// <summary>What an order would cost: the price, the credit for the unused rest of the current plan, the tax and the total.</summary>
+public sealed record QuoteDto(string PlanCode, string PlanName, int Months, decimal Subtotal, decimal Credit, decimal TaxPercent, decimal Tax, decimal Total, bool IsRenewal);
 
 public sealed record PaymentDto(Guid Id, Guid OrderId, decimal Amount, string Gateway, string Status);
 
@@ -37,11 +40,14 @@ public sealed record SandboxResultRequest(bool Success);
 
 public sealed record InvoiceDto(
     Guid Id, string Number, Guid OrderId, Guid TenantId, string PlanName, int Months, DateOnly PeriodStart, DateOnly PeriodEnd,
-    decimal Subtotal, decimal TaxPercent, decimal Tax, decimal Total, string PaidBy, DateTimeOffset IssuedAtUtc);
+    decimal Subtotal, decimal Credit, decimal TaxPercent, decimal Tax, decimal Total, string PaidBy, DateTimeOffset IssuedAtUtc);
 
 public interface IPlanService
 {
     bool SandboxEnabled { get; }
+
+    /// <summary>The price of an order before it is placed.</summary>
+    Task<Result<QuoteDto>> QuoteAsync(Guid tenantId, string planCode, int months, CancellationToken ct);
 
     /// <summary>Starts paying an open order of the organization through the (sandbox) gateway.</summary>
     Task<Result<PaymentDto>> StartPaymentAsync(Guid tenantId, Guid userId, Guid orderId, CancellationToken ct);
@@ -249,6 +255,55 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
     /// <summary>What an order for the plan costs: a year uses the yearly price, any other length the monthly price for each month.</summary>
     public static decimal Subtotal(Plan plan, int months) => months == 12 ? plan.YearlyPrice : plan.MonthlyPrice * months;
 
+    private readonly record struct Price(decimal Subtotal, decimal Credit, decimal Percent, decimal Tax, decimal Total, bool IsRenewal);
+
+    /// <summary>
+    /// The price of a plan for some months. Renewing the plan the organization has continues from its end at the full price. Moving to
+    /// another plan starts today, so the unused rest of the paid plan (days left at its monthly price over 30) is credited, never more
+    /// than the new price. A trial has nothing to credit.
+    /// </summary>
+    private async Task<Price> PriceAsync(Guid tenantId, Plan plan, int months, CancellationToken ct)
+    {
+        var subtotal = Subtotal(plan, months);
+        var credit = 0m;
+        var renewal = false;
+        var current = await db.Subscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
+        if (current is { IsTrial: false, ValidUntil: { } until } && until >= Today)
+        {
+            if (current.PlanId == plan.Id)
+            {
+                renewal = true;
+            }
+            else if (await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == current.PlanId, ct) is { } paid)
+            {
+                var daysLeft = until.DayNumber - Today.DayNumber + 1;
+                credit = Math.Min(subtotal, Math.Round(paid.MonthlyPrice / 30m * daysLeft, 0, MidpointRounding.AwayFromZero));
+            }
+        }
+
+        var percent = TaxPercent;
+        var tax = Math.Round((subtotal - credit) * percent / 100m, 0, MidpointRounding.AwayFromZero);
+        return new Price(subtotal, credit, percent, tax, subtotal - credit + tax, renewal);
+    }
+
+    public async Task<Result<QuoteDto>> QuoteAsync(Guid tenantId, string planCode, int months, CancellationToken ct)
+    {
+        var code = (planCode ?? string.Empty).Trim().ToLowerInvariant();
+        var plan = await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Code == code, ct);
+        if (plan is null || !plan.IsActive || !plan.IsPublic)
+        {
+            return Result.Failure<QuoteDto>(Error.NotFound("Plan not found."));
+        }
+
+        if (!OrderMonths.Contains(months))
+        {
+            return Result.Failure<QuoteDto>(Error.Validation("An order is for 1, 3, 6 or 12 months."));
+        }
+
+        var p = await PriceAsync(tenantId, plan, months, ct);
+        return Result.Success(new QuoteDto(plan.Code, plan.Name, months, p.Subtotal, p.Credit, p.Percent, p.Tax, p.Total, p.IsRenewal));
+    }
+
     public async Task<Result<OrderDto>> CreateOrderAsync(Guid tenantId, Guid userId, CreateOrderRequest request, CancellationToken ct)
     {
         var code = (request.PlanCode ?? string.Empty).Trim().ToLowerInvariant();
@@ -275,13 +330,11 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
             return Result.Failure<OrderDto>(Error.Conflict("The organization uses more users or file space than this plan allows."));
         }
 
-        var subtotal = Subtotal(plan, request.Months);
-        var percent = TaxPercent;
-        var tax = Math.Round(subtotal * percent / 100m, 0, MidpointRounding.AwayFromZero);
+        var price = await PriceAsync(tenantId, plan, request.Months, ct);
         var order = new PlanOrder
         {
             Id = Guid.NewGuid(), TenantId = tenantId, PlanId = plan.Id, PlanCode = plan.Code, PlanName = plan.Name, Months = request.Months,
-            Subtotal = subtotal, TaxPercent = percent, Tax = tax, Total = subtotal + tax,
+            Subtotal = price.Subtotal, Credit = price.Credit, TaxPercent = price.Percent, Tax = price.Tax, Total = price.Total,
             Reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim(),
             Status = OrderStatus.Pending, RequestedByUserId = userId, CreatedAtUtc = clock.GetUtcNow(),
         };
@@ -461,7 +514,7 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
             db.Invoices.Add(new PlanInvoice
             {
                 Id = Guid.NewGuid(), Number = $"INV-{year}-{count + 1 + attempt:D5}", OrderId = order.Id, TenantId = order.TenantId, PlanName = order.PlanName,
-                Months = order.Months, PeriodStart = end.AddMonths(-order.Months).AddDays(1), PeriodEnd = end, Subtotal = order.Subtotal,
+                Months = order.Months, PeriodStart = end.AddMonths(-order.Months).AddDays(1), PeriodEnd = end, Subtotal = order.Subtotal, Credit = order.Credit,
                 TaxPercent = order.TaxPercent, Tax = order.Tax, Total = order.Total, PaidBy = paidBy, IssuedAtUtc = issued,
             });
             try
@@ -485,7 +538,7 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
     {
         var rows = await db.Invoices.AsNoTracking().Where(i => tenantId == null || i.TenantId == tenantId).ToListAsync(ct);
         return rows.OrderByDescending(i => i.IssuedAtUtc).Take(200).Select(i => new InvoiceDto(i.Id, i.Number, i.OrderId, i.TenantId, i.PlanName, i.Months,
-            i.PeriodStart, i.PeriodEnd, i.Subtotal, i.TaxPercent, i.Tax, i.Total, i.PaidBy, i.IssuedAtUtc)).ToList();
+            i.PeriodStart, i.PeriodEnd, i.Subtotal, i.Credit, i.TaxPercent, i.Tax, i.Total, i.PaidBy, i.IssuedAtUtc)).ToList();
     }
 
     public async Task<Result<OrderDto>> RejectOrderAsync(Guid staffUserId, Guid id, DecideOrderRequest request, CancellationToken ct)
@@ -515,7 +568,7 @@ public sealed partial class PlanService(PlansDbContext db, ITenantMembershipGate
     private async Task<IReadOnlyList<OrderDto>> ToDtosAsync(IReadOnlyList<PlanOrder> orders, CancellationToken ct)
     {
         var names = await membership.NamesAsync(orders.Select(o => o.RequestedByUserId).Distinct().ToList(), ct);
-        return orders.Select(o => new OrderDto(o.Id, o.TenantId, o.PlanCode, o.PlanName, o.Months, o.Subtotal, o.TaxPercent, o.Tax, o.Total, o.Reference,
+        return orders.Select(o => new OrderDto(o.Id, o.TenantId, o.PlanCode, o.PlanName, o.Months, o.Subtotal, o.Credit, o.TaxPercent, o.Tax, o.Total, o.Reference,
             o.Status.ToString(), o.RequestedByUserId, names.GetValueOrDefault(o.RequestedByUserId), o.CreatedAtUtc, o.DecidedAtUtc, o.DecisionNote)).ToList();
     }
 }

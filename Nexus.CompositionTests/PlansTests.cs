@@ -442,4 +442,43 @@ public sealed class PlansTests : IDisposable
         Assert.All(invoices, i => Assert.Equal("manual", i.PaidBy));
         Assert.Empty(await _service.ListInvoicesAsync(Guid.NewGuid(), default));
     }
+
+    // ---- changing plans
+
+    [Fact]
+    public async Task MovingToAnotherPlan_CreditsTheUnusedRestOfThePaidOne()
+    {
+        await _service.AssignAsync(Tenant, new AssignPlanRequest("basic", 3), default); // 90 days
+        var quote = (await _service.QuoteAsync(Tenant, "professional", 1, default)).Value!;
+        Assert.Equal((1_900_000m, 1_470_000m, 43_000m, 473_000m, false), (quote.Subtotal, quote.Credit, quote.Tax, quote.Total, quote.IsRenewal));
+
+        var order = (await Order("professional", 1)).Value!;
+        Assert.Equal((quote.Credit, quote.Total), (order.Credit, order.Total));
+        await _service.ApproveOrderAsync(Staff, order.Id, new DecideOrderRequest(null), default);
+        Assert.Equal(1_470_000m, Assert.Single(await _service.ListInvoicesAsync(Tenant, default)).Credit);
+    }
+
+    [Fact]
+    public async Task TheCredit_NeverExceedsThePrice_AndHalfwayThroughItIsProRata()
+    {
+        await _service.AssignAsync(Tenant, new AssignPlanRequest("enterprise", 1), default);
+        _clock.Day = Day.AddDays(15);
+        var downgrade = (await _service.QuoteAsync(Tenant, "basic", 1, default)).Value!;
+        Assert.Equal(downgrade.Subtotal, downgrade.Credit);
+        Assert.Equal(0m, downgrade.Total);
+    }
+
+    [Fact]
+    public async Task RenewingTheSamePlan_AndOrderingDuringTheTrial_HaveNoCredit()
+    {
+        await _service.AssignAsync(Tenant, new AssignPlanRequest("basic", 3), default);
+        var renewal = (await _service.QuoteAsync(Tenant, "basic", 1, default)).Value!;
+        Assert.True(renewal.IsRenewal);
+        Assert.Equal(0m, renewal.Credit);
+
+        var other = Guid.NewGuid();
+        await _service.StartTrialAsync(other, default);
+        Assert.Equal(0m, (await _service.QuoteAsync(other, "professional", 1, default)).Value!.Credit);
+        Assert.Equal(0m, (await _service.QuoteAsync(Guid.NewGuid(), "professional", 1, default)).Value!.Credit);
+    }
 }

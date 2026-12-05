@@ -92,7 +92,13 @@ referenced only by `TM-Commercial-Api`; switched on by `Edition:Features:Plans` 
   open for another try. Every approved order, paid online or approved by the seller, gets one invoice (unique per order) numbered
   `INV-<year>-<5 digits>` with subtotal, tax and total apart. Routes: `GET gateway`, `GET invoices` (own), seller `GET admin/invoices`.
   The UI lists invoices with a print page. Tables `Payments`, `Invoices` are created with the others.
-* **Not yet**: a real gateway, automatic renewal (phase 4).
+* **Changing plans (phase 4)**: renewing the plan the organization has continues from its end at the full price. Moving to another plan
+  (up or down) starts today and **credits the unused rest** of the paid plan (days left x its monthly price / 30, never more than the new
+  price; a trial has nothing to credit); the order and the invoice show the credit, and tax is on the price after it. A smaller plan is
+  still refused while the organization uses more than it allows. `GET orders/quote?planCode&months` gives the price before ordering
+  (the UI shows it in the confirmation). People with `Membership.Manage` see a banner when the plan ends within 14 days, is in its
+  grace days, or has ended (read-only). Columns `Credit` on Orders and Invoices are added to existing tables at start-up.
+* **Not yet**: a real gateway, automatic (recurring) renewal.
 
 ## Rules worth knowing
 

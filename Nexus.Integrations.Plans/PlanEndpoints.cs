@@ -44,6 +44,8 @@ public static class PlanEndpoints
                 user is { TenantId: { } t, UserId: { } me } ? (await s.CancelOrderAsync(t, me, id, ct)).ToApiResult() : Results.Unauthorized())
             .RequireAuthorization(TaskManagementPermissions.ManageMembership);
 
+        orders.MapGet("quote", async (string planCode, int months, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
+            user.TenantId is { } t ? (await s.QuoteAsync(t, planCode, months, ct)).ToApiResult() : Results.Unauthorized());
         orders.MapPost("{id:guid}/pay", async (Guid id, ICurrentUserContext user, IPlanService s, CancellationToken ct) =>
                 user is { TenantId: { } t, UserId: { } me } ? (await s.StartPaymentAsync(t, me, id, ct)).ToApiResult() : Results.Unauthorized())
             .RequireAuthorization(TaskManagementPermissions.ManageMembership);

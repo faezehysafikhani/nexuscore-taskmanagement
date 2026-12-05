@@ -69,6 +69,9 @@ public sealed class PlanOrder
     public string PlanName { get; set; } = string.Empty;
     public int Months { get; set; }
     public decimal Subtotal { get; set; }
+
+    /// <summary>What is left of the plan the organization pays for now, taken off when it moves to another plan.</summary>
+    public decimal Credit { get; set; }
     public decimal TaxPercent { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }
@@ -115,6 +118,7 @@ public sealed class PlanInvoice
     public DateOnly PeriodStart { get; set; }
     public DateOnly PeriodEnd { get; set; }
     public decimal Subtotal { get; set; }
+    public decimal Credit { get; set; }
     public decimal TaxPercent { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }

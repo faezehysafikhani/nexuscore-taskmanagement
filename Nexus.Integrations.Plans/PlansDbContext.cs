@@ -37,6 +37,7 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
             e.Property(x => x.Reference).HasMaxLength(300);
             e.Property(x => x.DecisionNote).HasMaxLength(500);
             e.Property(x => x.Subtotal).HasPrecision(18, 0);
+            e.Property(x => x.Credit).HasPrecision(18, 0);
             e.Property(x => x.Tax).HasPrecision(18, 0);
             e.Property(x => x.Total).HasPrecision(18, 0);
             e.Property(x => x.TaxPercent).HasPrecision(5, 2);
@@ -58,6 +59,7 @@ public sealed class PlansDbContext(DbContextOptions<PlansDbContext> options) : D
             e.Property(x => x.PlanName).HasMaxLength(100);
             e.Property(x => x.PaidBy).HasMaxLength(20);
             e.Property(x => x.Subtotal).HasPrecision(18, 0);
+            e.Property(x => x.Credit).HasPrecision(18, 0);
             e.Property(x => x.Tax).HasPrecision(18, 0);
             e.Property(x => x.Total).HasPrecision(18, 0);
             e.Property(x => x.TaxPercent).HasPrecision(5, 2);
